@@ -184,37 +184,11 @@ func (p *rowParser) convertVal(typePath, fullIdent, v string) any {
 // requested index, preserving existing elements.
 func (p *rowParser) metaList(ident, prevIdent, fullIdent, typePath string, idx int, isEnd bool) {
 	p.fnGet[fullIdent] = func() any {
-		parent := p.fnGet[prevIdent]().(*OrderedMap)
-		list, _ := parent.Get(ident)
-		if list == nil || len(list.([]any)) <= idx {
-			if list != nil {
-				oldList := list.([]any)
-				newList := make([]any, idx+1)
-				copy(newList, oldList)
-				list = newList
-			} else {
-				list = make([]any, idx+1)
-			}
-			parent.Set(ident, list)
-		}
-		return list.([]any)[idx]
+		return growListFor(p.ensureParent(prevIdent), ident, idx)[idx]
 	}
 
 	p.fnSet[fullIdent] = func(v any) {
-		parent := p.fnGet[prevIdent]().(*OrderedMap)
-		list, _ := parent.Get(ident)
-		if list == nil || len(list.([]any)) <= idx {
-			if list != nil {
-				oldList := list.([]any)
-				newList := make([]any, idx+1)
-				copy(newList, oldList)
-				list = newList
-			} else {
-				list = make([]any, idx+1)
-			}
-			parent.Set(ident, list)
-		}
-		list.([]any)[idx] = v
+		growListFor(p.ensureParent(prevIdent), ident, idx)[idx] = v
 	}
 
 	if !isEnd {
@@ -231,18 +205,22 @@ func (p *rowParser) metaList(ident, prevIdent, fullIdent, typePath string, idx i
 
 // metaStruct registers getter/setter closures for an intermediate struct node
 // (e.g., "Phone" in "Phone.Region"), enabling downstream handlers to navigate into it.
+// Both closures lazily create the parent OrderedMap (via ensureParent) so that
+// arbitrarily deep nesting (e.g., "A.B.C") and repeated-message nesting
+// (e.g., "Items#1.Sub.Name") compose without nil-interface panics; previously the
+// getter asserted .(*OrderedMap) on a possibly-nil parent and crashed.
 func (p *rowParser) metaStruct(ident, prevIdent, fullIdent, typePath string) {
 	p.fnGet[fullIdent] = func() any {
-		v, _ := p.fnGet[prevIdent]().(*OrderedMap).Get(ident)
-		return v
+		m := p.ensureParent(prevIdent)
+		if v, ok := m.Get(ident); ok && v != nil {
+			return v
+		}
+		child := NewOrderedMap(4)
+		m.Set(ident, child)
+		return child
 	}
 	p.fnSet[fullIdent] = func(v any) {
-		prev := p.fnGet[prevIdent]()
-		if prev == nil {
-			prev = NewOrderedMap(4)
-			p.fnSet[prevIdent](prev)
-		}
-		prev.(*OrderedMap).Set(ident, v)
+		p.ensureParent(prevIdent).Set(ident, v)
 	}
 }
 
@@ -253,11 +231,40 @@ func (p *rowParser) metaField(ident, prevIdent, fullIdent, typePath string) {
 		if v == "" {
 			return
 		}
-		prev := p.fnGet[prevIdent]()
-		if prev == nil {
-			prev = NewOrderedMap(4)
-			p.fnSet[prevIdent](prev)
-		}
-		prev.(*OrderedMap).Set(ident, p.convertVal(typePath, fullIdent, v))
+		p.ensureParent(prevIdent).Set(ident, p.convertVal(typePath, fullIdent, v))
 	})
+}
+
+// ensureParent returns the *OrderedMap at prevIdent, lazily creating and storing
+// an empty OrderedMap (via the registered setter) when the path currently resolves
+// to nil. This is what lets getter/setter closures descend into struct parents
+// that have not been populated yet — required for ≥3-level nesting and for
+// repeated-message fields with nested sub-fields. Safe to call with the root
+// path (""), whose getter always returns p.res.
+func (p *rowParser) ensureParent(prevIdent string) *OrderedMap {
+	prev := p.fnGet[prevIdent]()
+	if prev == nil {
+		prev = NewOrderedMap(4)
+		p.fnSet[prevIdent](prev)
+	}
+	return prev.(*OrderedMap)
+}
+
+// growListFor returns the []any stored at ident in parent, growing it in place
+// (preserving existing elements) when it is missing, mistyped, or shorter than
+// idx+1, and writing it back to parent. The returned slice always has len > idx.
+func growListFor(parent *OrderedMap, ident string, idx int) []any {
+	if l, ok := parent.Get(ident); ok {
+		if s, ok := l.([]any); ok && len(s) > idx {
+			return s
+		}
+	}
+	newList := make([]any, idx+1)
+	if l, _ := parent.Get(ident); l != nil {
+		if s, ok := l.([]any); ok {
+			copy(newList, s)
+		}
+	}
+	parent.Set(ident, newList)
+	return newList
 }

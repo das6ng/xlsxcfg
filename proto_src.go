@@ -8,6 +8,7 @@ package xlsxcfg
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/bufbuild/protocompile"
 	"github.com/bufbuild/protocompile/linker"
@@ -92,6 +93,10 @@ func addFile(fd linker.File, fds map[string]linker.File) error {
 
 // MessageByName returns the MessageDescriptor for the given short name, or nil.
 func (p *protoTypeProvider) MessageByName(name string) protoreflect.MessageDescriptor {
+	if strings.Contains(name, ".") {
+		x := strings.Split(name, ".")
+		name = x[len(x)-1]
+	}
 	return p.ss[name]
 }
 
