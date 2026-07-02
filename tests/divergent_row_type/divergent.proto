@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+// Divergent fixture: the wrapper's list-field message type is intentionally
+// named "HeroEntry" rather than "HeroSheetRow", so a config that sets
+// row_type_suffix: "SheetRow" would resolve the WRONG type under the old
+// suffix-based derivation. ResolveRowMessageType must read the field's
+// actual message type from the descriptor.
+
+message HeroEntry {
+    int32  ID   = 1;
+    string Name = 2;
+}
+
+message HeroSheet {
+    repeated HeroEntry List = 1;
+}

@@ -21,7 +21,7 @@ type OutputFormat struct {
 // JSONOutputFormat adds JSON-specific settings to OutputFormat.
 type JSONOutputFormat struct {
 	OutputFormat `yaml:",inline"`
-	Indent string `yaml:"indent"` // e.g. "  "; empty produces compact JSON
+	Indent       string `yaml:"indent"` // e.g. "  "; empty produces compact JSON
 }
 
 // ConfigFile represents the YAML configuration that controls how xlsx sheets map to
@@ -29,20 +29,21 @@ type JSONOutputFormat struct {
 type ConfigFile struct {
 	// Proto configures which .proto files to load and where to resolve imports.
 	Proto struct {
-		Enabled     bool     `yaml:"enabled"`
-		Files       []string `yaml:"files"`        // e.g. ["hero.proto"]
-		ImportPath  []string `yaml:"import_path"`  // like protoc's -I flag
+		Enabled    bool     `yaml:"enabled"`
+		Files      []string `yaml:"files"`       // e.g. ["hero.proto"]
+		ImportPath []string `yaml:"import_path"` // like protoc's -I flag
 	} `yaml:"proto"`
 
 	// Sheet configures row classification and sheet-to-proto name mapping.
 	Sheet struct {
 		CommentRows   []int  `yaml:"comment_rows"`    // 1-based row indices to skip
-		MetaRow       int    `yaml:"meta_row"`         // 1-based row index for metadata/type hints
-		DataRowStart  int    `yaml:"data_row_start"`   // 1-based; must be > MetaRow
-		TypeSuffix    string `yaml:"type_suffix"`      // e.g. "Sheet" → "Hero" maps to "HeroSheet"
-		ListFieldName string `yaml:"list_field_name"`  // e.g. "rows" in `repeated HeroSheetRow rows = 1;`
-		RowTypeSuffix string `yaml:"row_type_suffix"`  // e.g. "SheetRow" → "Hero" maps to "HeroSheetRow"
-		TransposeMark string `yaml:"transpose_mark"`   // prefix/suffix marking transposed sheets (e.g. "~")
+		MetaRow       int    `yaml:"meta_row"`        // 1-based row index for metadata/type hints
+		DataRowStart  int    `yaml:"data_row_start"`  // 1-based; must be > MetaRow
+		TypeSuffix    string `yaml:"type_suffix"`     // e.g. "Sheet" → "Hero" maps to "HeroSheet"
+		ListFieldName string `yaml:"list_field_name"` // e.g. "rows" in `repeated HeroSheetRow rows = 1;`
+		RowTypeSuffix string `yaml:"row_type_suffix"` // e.g. "SheetRow" → "Hero" maps to "HeroSheetRow"
+		TransposeMark string `yaml:"transpose_mark"`  // prefix/suffix marking transposed sheets (e.g. "~")
+		IgnoreMark    string `yaml:"ignore_mark"`     // prefix/suffix marking ignored sheets (e.g. "!")
 	} `yaml:"sheet"`
 
 	// Constant configures optional key-value constant loading from xlsx files.
@@ -51,13 +52,13 @@ type ConfigFile struct {
 
 	// Output configures where and how converted data is written.
 	Output struct {
-		Dir         string          `yaml:"dir"`          // default output directory
-		FieldOrder  string          `yaml:"field_order"`  // "schema" (proto field#) or "source" (xlsx column order)
-		RawJSON     JSONOutputFormat  `yaml:"raw_json"`     // raw JSON without proto validation
-		RawMsgpack  OutputFormat      `yaml:"raw_msgpack"`  // raw msgpack without proto validation
-		JSON        JSONOutputFormat  `yaml:"json"`         // proto-validated JSON
-		Msgpack     OutputFormat      `yaml:"msgpack"`      // proto-validated msgpack
-		PbBytes     OutputFormat      `yaml:"pb_bytes"`     // proto-validated protobuf binary
+		Dir        string           `yaml:"dir"`         // default output directory
+		FieldOrder string           `yaml:"field_order"` // "schema" (proto field#) or "source" (xlsx column order)
+		RawJSON    JSONOutputFormat `yaml:"raw_json"`    // raw JSON without proto validation
+		RawMsgpack OutputFormat     `yaml:"raw_msgpack"` // raw msgpack without proto validation
+		JSON       JSONOutputFormat `yaml:"json"`        // proto-validated JSON
+		Msgpack    OutputFormat     `yaml:"msgpack"`     // proto-validated msgpack
+		PbBytes    OutputFormat     `yaml:"pb_bytes"`    // proto-validated protobuf binary
 	} `yaml:"output"`
 }
 
@@ -104,8 +105,8 @@ func (c *ConfigFile) ResolveDir(formatDir string) string {
 // Config combines ConfigFile with a TypeProvider for runtime proto field lookups.
 type Config struct {
 	*ConfigFile
-	tp        TypeProvider     // proto message descriptors for field type resolution
-	ConstData *constant.Data   // nil when constant loading is disabled
+	tp        TypeProvider   // proto message descriptors for field type resolution
+	ConstData *constant.Data // nil when constant loading is disabled
 }
 
 // NewConfig creates a runtime Config from a ConfigFile and TypeProvider.
@@ -114,6 +115,11 @@ func NewConfig(cfg *ConfigFile, tp TypeProvider) *Config {
 		ConfigFile: cfg,
 		tp:         tp,
 	}
+}
+
+// TypeProvider returns the proto TypeProvider for this Config, or nil when proto is disabled.
+func (p *Config) TypeProvider() TypeProvider {
+	return p.tp
 }
 
 // IsStrField checks whether the leaf field at the dot-separated fieldPath within
@@ -159,6 +165,12 @@ func (c *ConfigFile) IsSourceOrder() bool {
 // instead of row-per-record.
 func (c *ConfigFile) IsTransposed(sheetName string) bool {
 	mark := c.Sheet.TransposeMark
+	return mark != "" && (strings.HasPrefix(sheetName, mark) || strings.HasSuffix(sheetName, mark))
+}
+
+// IsIgnored reports whether sheetName should be skipped.
+func (c *ConfigFile) IsIgnored(sheetName string) bool {
+	mark := c.Sheet.IgnoreMark
 	return mark != "" && (strings.HasPrefix(sheetName, mark) || strings.HasSuffix(sheetName, mark))
 }
 

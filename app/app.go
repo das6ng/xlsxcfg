@@ -140,13 +140,22 @@ func writeSheet(cfg *xlsxcfg.ConfigFile, tp xlsxcfg.TypeProvider, sheet string, 
 }
 
 // BuildProtoMessage creates a dynamic proto message populated with sheet rows.
-// Returns nil (no error) when the proto message type is not found.
+// Returns an error when the proto message type or list field cannot be resolved.
 func BuildProtoMessage(cfg *xlsxcfg.ConfigFile, tp xlsxcfg.TypeProvider, sheet string, rows []any) (proto.Message, error) {
-	sheetTypeName := sheet + cfg.Sheet.TypeSuffix
-	md := tp.MessageByName(sheetTypeName)
+	wrapperName := sheet + cfg.Sheet.TypeSuffix
+
+	// Validate the wrapper exists and resolve the row type via the same source of truth
+	// used at parse time. Re-look up the wrapper descriptor (cheap, descriptor-cached)
+	// since ResolveRowMessageType only validates and returns the row type name.
+	rowTypeName, err := xlsxcfg.ResolveRowMessageType(tp, sheet, xlsxcfg.NewConfig(cfg, tp))
+	if err != nil {
+		return nil, fmt.Errorf("sheet[%s] build proto: %w", sheet, err)
+	}
+	_ = rowTypeName // rowTypeName agrees with the wrapper's list-field type; only the wrapper descriptor is needed here.
+
+	md := tp.MessageByName(wrapperName)
 	if md == nil {
-		log.Printf("sheet[%s] cannot find proto: %s\n", sheet, sheetTypeName)
-		return nil, nil
+		return nil, fmt.Errorf("sheet[%s] build proto: wrapper %q not found in proto", sheet, wrapperName)
 	}
 	msg := dynamicpb.NewMessage(md)
 	data := xlsxcfg.NewOrderedMap(1)

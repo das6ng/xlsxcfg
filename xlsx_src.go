@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"log"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -12,7 +13,7 @@ import (
 // Rows must be fully consumed before advancing to the next sheet
 // because the underlying xlsx reader is shared.
 type SheetResult struct {
-	Name string                       // xlsx sheet name (e.g., "Hero", "Item")
+	Name string                        // xlsx sheet name (e.g., "Hero", "Item")
 	Rows iter.Seq2[*OrderedMap, error] // yields parsed data rows; empty rows are skipped
 }
 
@@ -42,6 +43,9 @@ func IterXlsxFiles(ctx context.Context, param *Config, files ...string) iter.Seq
 
 			sheets := f.WorkBook.Sheets.Sheet
 			for _, sh := range sheets {
+				if param.IsIgnored(sh.Name) {
+					continue
+				}
 				if seen[sh.Name] {
 					f.Close()
 					yield(nil, fmt.Errorf("duplicated sheet[%s] in file: %s", sh.Name, xlsFile))
@@ -49,8 +53,11 @@ func IterXlsxFiles(ctx context.Context, param *Config, files ...string) iter.Seq
 				}
 				seen[sh.Name] = true
 
-				cleanName := param.StripTransposeMark(sh.Name)
-				typeName := cleanName + param.Sheet.RowTypeSuffix
+				typeName, err := ResolveRowMessageType(param.TypeProvider(), sh.Name, param)
+				if err != nil {
+					log.Printf("sheet[%s] resolve row type fail: %v", sh.Name, err)
+					continue
+				}
 
 				var rowIter iter.Seq2[*OrderedMap, error]
 				if param.IsTransposed(sh.Name) {

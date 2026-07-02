@@ -29,6 +29,7 @@ func TestIterXlsxFilesStreaming(t *testing.T) {
 			ListFieldName string `yaml:"list_field_name"`
 			RowTypeSuffix string `yaml:"row_type_suffix"`
 			TransposeMark string `yaml:"transpose_mark"`
+			IgnoreMark    string `yaml:"ignore_mark"`
 		}{
 			CommentRows:   []int{1},
 			MetaRow:       2,
@@ -236,6 +237,7 @@ func makeTestConfig(protoFile string) *ConfigFile {
 			ListFieldName string `yaml:"list_field_name"`
 			RowTypeSuffix string `yaml:"row_type_suffix"`
 			TransposeMark string `yaml:"transpose_mark"`
+			IgnoreMark    string `yaml:"ignore_mark"`
 		}{
 			CommentRows:   []int{1},
 			MetaRow:       2,

@@ -119,3 +119,42 @@ func IsStrField(md protoreflect.MessageDescriptor, path ...string) bool {
 	fd := GetFieldDescriptor(md, path...)
 	return fd != nil && fd.Kind() == protoreflect.StringKind
 }
+
+// ResolveRowMessageType returns the fully-qualified proto type name for the row
+// messages of a sheet. When proto is enabled, it reads the wrapper message
+// (resolved via sheetName + Sheet.TypeSuffix), finds the field named by
+// Sheet.ListFieldName, and returns the message type of that field — the proto's
+// own ground truth for the row type. When proto is disabled (raw mode), it falls
+// back to sheetName + Sheet.RowTypeSuffix because no descriptor is available.
+//
+// Errors name the sheet, the wrapper message attempted, and the field name
+// attempted so misconfigured sheets can be diagnosed at iteration time rather
+// than via a deferred panic deep in field resolution.
+func ResolveRowMessageType(tp TypeProvider, sheetName string, cfg *Config) (string, error) {
+	if cfg == nil {
+		return "", fmt.Errorf("sheet[%s] resolve row type: nil config", sheetName)
+	}
+
+	cleanName := cfg.StripTransposeMark(sheetName)
+
+	if !cfg.Proto.Enabled {
+		return cleanName + cfg.Sheet.RowTypeSuffix, nil
+	}
+
+	wrapperName := cleanName + cfg.Sheet.TypeSuffix
+	md := tp.MessageByName(wrapperName)
+	if md == nil {
+		return "", fmt.Errorf("sheet[%s] wrapper %q not found in proto", sheetName, wrapperName)
+	}
+
+	fd := md.Fields().ByName(protoreflect.Name(cfg.Sheet.ListFieldName))
+	if fd == nil {
+		return "", fmt.Errorf("sheet[%s] list field %q not found on %s", sheetName, cfg.Sheet.ListFieldName, wrapperName)
+	}
+
+	if !fd.IsList() || fd.Kind() != protoreflect.MessageKind {
+		return "", fmt.Errorf("sheet[%s] list field %q on %s is not a repeated message field", sheetName, cfg.Sheet.ListFieldName, wrapperName)
+	}
+
+	return string(fd.Message().FullName()), nil
+}

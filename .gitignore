@@ -34,5 +34,6 @@ tests/edge_cases/*.xlsx
 tests/multi_sheet/*.xlsx
 tests/duplicate_sheet/*.xlsx
 tests/benchmark/*.xlsx
+tests/divergent_row_type/*.xlsx
 build
 output
