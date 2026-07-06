@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
-	"log"
+	"log/slog"
 
 	"github.com/das6ng/xlsxcfg"
 	"github.com/das6ng/xlsxcfg/constant"
@@ -81,7 +81,10 @@ func warnProtoFormats(cfg *xlsxcfg.ConfigFile) {
 		{"output.pb_bytes", cfg.Output.PbBytes.Enabled},
 	} {
 		if f.on {
-			log.Printf("WARNING: %s requires proto to be enabled, skipping\n", f.name)
+			slog.Warn("output format requires proto, skipping",
+				slog.String("format", f.name),
+				slog.Bool("proto_enabled", false),
+			)
 		}
 	}
 }

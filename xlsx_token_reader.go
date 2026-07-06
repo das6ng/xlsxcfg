@@ -22,7 +22,7 @@ type tokenReader struct {
 	curr []byte
 	// listIdx holds the parsed list index from a "#N" suffix, or -1 if none.
 	listIdx int
-	err error
+	err     error
 }
 
 func newTokenReader(src string) *tokenReader {

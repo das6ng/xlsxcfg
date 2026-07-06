@@ -2,7 +2,8 @@ package main
 
 import (
 	_ "embed"
-	"log"
+	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -14,25 +15,35 @@ var configExampleContent []byte
 
 const defaultConfigFileName = "xlsxcfg.yaml"
 
+// exportExampleConfigFile writes the embedded example config to the current
+// directory. Write failures are reported as a structured warning but do not
+// terminate the command, preserving the previous non-fatal behavior.
 func exportExampleConfigFile() {
 	if err := os.WriteFile(defaultConfigFileName, configExampleContent, 0644); err != nil {
-		log.Println("write '", defaultConfigFileName, "' failed:", err)
+		slog.Warn("write example config failed",
+			slog.String("path", defaultConfigFileName),
+			slog.String("operation", "write_example_config"),
+			slog.Any("error", err),
+		)
 	}
 }
 
-func loadConfig() *xlsxcfg.ConfigFile {
+// loadConfig reads the config file, falling back to defaults when no file is
+// present and -c was not explicitly set. Read errors and explicitly-requested
+// missing files are returned to the caller for centralized CLI error handling.
+func loadConfig() (*xlsxcfg.ConfigFile, error) {
 	_, err := os.Stat(configFile)
 	if err == nil {
 		cfg, err := xlsxcfg.ConfigFromFile(configFile)
 		if err != nil {
-			log.Fatalln("read config file failed:", err)
+			return nil, fmt.Errorf("read config file %q failed: %w", configFile, err)
 		}
-		return cfg
+		return cfg, nil
 	}
 	if configFlagSet() {
-		log.Fatalf("config file not found: %s\n", configFile)
+		return nil, fmt.Errorf("config file not found: %s", configFile)
 	}
-	return xlsxcfg.DefaultConfig()
+	return xlsxcfg.DefaultConfig(), nil
 }
 
 func configFlagSet() bool {

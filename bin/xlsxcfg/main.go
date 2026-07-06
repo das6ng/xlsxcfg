@@ -2,13 +2,15 @@
 package main
 
 import (
-	"fmt"
+	"log/slog"
 	"os"
 )
 
 func main() {
+	setupLogger()
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		// One final structured error diagnostic on stderr, then non-zero exit.
+		slog.Error(err.Error())
 		os.Exit(1)
 	}
 }

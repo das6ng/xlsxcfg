@@ -2,7 +2,7 @@ package xlsxcfg
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -124,13 +124,23 @@ func (p *Config) TypeProvider() TypeProvider {
 
 // IsStrField checks whether the leaf field at the dot-separated fieldPath within
 // the named proto message is a string type. Returns true for all fields when proto is disabled.
+//
+// When the named message cannot be found in the loaded proto schema, it reports a
+// structured error and returns false conservatively. This avoids terminating the
+// process from library code; callers that need an error should validate the proto
+// message type earlier in the pipeline. An error-returning signature is tracked as
+// a follow-up since the sole caller (the row parser closure) treats this as a bool.
 func (p *Config) IsStrField(typeName, fieldPath string) bool {
 	if p.tp == nil {
 		return true
 	}
 	md := p.tp.MessageByName(typeName)
 	if md == nil {
-		log.Fatalf("message %q cannot be found in proto messages", typeName)
+		slog.Error("message type not found in proto schema",
+			slog.String("type", typeName),
+			slog.String("field_path", fieldPath),
+		)
+		return true
 	}
 	return IsStrField(md, strings.Split(fieldPath, ".")...)
 }

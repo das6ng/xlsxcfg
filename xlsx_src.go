@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
-	"log"
+	"log/slog"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -44,6 +44,9 @@ func IterXlsxFiles(ctx context.Context, param *Config, files ...string) iter.Seq
 			sheets := f.WorkBook.Sheets.Sheet
 			for _, sh := range sheets {
 				if param.IsIgnored(sh.Name) {
+					slog.Info("sheet skipped by rule",
+						slog.String("sheet", sh.Name),
+					)
 					continue
 				}
 				if seen[sh.Name] {
@@ -55,7 +58,10 @@ func IterXlsxFiles(ctx context.Context, param *Config, files ...string) iter.Seq
 
 				typeName, err := ResolveRowMessageType(param.TypeProvider(), sh.Name, param)
 				if err != nil {
-					log.Printf("sheet[%s] resolve row type fail: %v", sh.Name, err)
+					slog.Warn("sheet skipped due to resolve row type failure",
+						slog.String("sheet", sh.Name),
+						slog.Any("error", err),
+					)
 					continue
 				}
 
