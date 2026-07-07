@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // TestNoProtoRawJSON verifies that running without a proto schema produces
@@ -67,6 +68,20 @@ func TestNoProtoRawMsgpack(t *testing.T) {
 	assert.Equal(t, "Alice", row1["Name"])
 }
 
+type emptyTypeProvider struct{}
+
+func (emptyTypeProvider) MessageByName(string) protoreflect.MessageDescriptor {
+	return nil
+}
+
+func TestIsStrFieldMissingMessageIsNonFatalFalse(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Proto.Enabled = true
+	param := NewConfig(cfg, emptyTypeProvider{})
+
+	assert.False(t, param.IsStrField("MissingMessage", "Field"))
+}
+
 // TestDefaultConfig verifies DefaultConfig returns valid defaults.
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
@@ -102,9 +117,9 @@ func TestResolveDir(t *testing.T) {
 func TestNoProtoWithProtoFormats(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Proto.Enabled = false
-	cfg.Output.JSON.Enabled = true     // proto-validated, should be skipped
-	cfg.Output.PbBytes.Enabled = true  // proto-validated, should be skipped
-	cfg.Output.RawJSON.Enabled = true  // raw, should work
+	cfg.Output.JSON.Enabled = true    // proto-validated, should be skipped
+	cfg.Output.PbBytes.Enabled = true // proto-validated, should be skipped
+	cfg.Output.RawJSON.Enabled = true // raw, should work
 
 	param := NewConfig(cfg, nil)
 

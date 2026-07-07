@@ -44,9 +44,6 @@ func IterXlsxFiles(ctx context.Context, param *Config, files ...string) iter.Seq
 			sheets := f.WorkBook.Sheets.Sheet
 			for _, sh := range sheets {
 				if param.IsIgnored(sh.Name) {
-					slog.Info("sheet skipped by rule",
-						slog.String("sheet", sh.Name),
-					)
 					continue
 				}
 				if seen[sh.Name] {

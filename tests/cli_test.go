@@ -1028,12 +1028,14 @@ output:
     enabled: true
 `)
 
-	out, _, err := runCLI(t, dir, "flat_fields.xlsx")
+	_, stderr, err := runCLI(t, dir, "flat_fields.xlsx")
 	require.NoError(t, err)
 
-	// Should contain warnings about proto-validated formats being skipped
-	assert.Contains(t, out, "WARNING")
-	assert.Contains(t, out, "requires proto to be enabled")
+	// Should contain warnings about proto-validated formats being skipped.
+	assert.Contains(t, stderr, "level=WARN")
+	assert.Contains(t, stderr, "output format requires proto")
+	assert.Contains(t, stderr, "format=output.json")
+	assert.Contains(t, stderr, "proto_enabled=false")
 
 	// Raw JSON should still be produced
 	jsonData, err := os.ReadFile(filepath.Join(dir, "Flat.json"))

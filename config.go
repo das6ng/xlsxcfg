@@ -140,7 +140,7 @@ func (p *Config) IsStrField(typeName, fieldPath string) bool {
 			slog.String("type", typeName),
 			slog.String("field_path", fieldPath),
 		)
-		return true
+		return false
 	}
 	return IsStrField(md, strings.Split(fieldPath, ".")...)
 }

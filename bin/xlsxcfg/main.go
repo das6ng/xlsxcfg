@@ -10,7 +10,10 @@ func main() {
 	setupLogger()
 	if err := rootCmd.Execute(); err != nil {
 		// One final structured error diagnostic on stderr, then non-zero exit.
-		slog.Error(err.Error())
+		slog.Error("command execution failed",
+			slog.String("operation", "execute"),
+			slog.Any("error", err),
+		)
 		os.Exit(1)
 	}
 }
