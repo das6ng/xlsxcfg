@@ -74,12 +74,12 @@ func (emptyTypeProvider) MessageByName(string) protoreflect.MessageDescriptor {
 	return nil
 }
 
-func TestIsStrFieldMissingMessageIsNonFatalFalse(t *testing.T) {
+func TestIsStrFieldMissingMessageIsNonFatalStringFallback(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Proto.Enabled = true
 	param := NewConfig(cfg, emptyTypeProvider{})
 
-	assert.False(t, param.IsStrField("MissingMessage", "Field"))
+	assert.True(t, param.IsStrField("MissingMessage", "Field"))
 }
 
 // TestDefaultConfig verifies DefaultConfig returns valid defaults.

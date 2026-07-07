@@ -126,10 +126,11 @@ func (p *Config) TypeProvider() TypeProvider {
 // the named proto message is a string type. Returns true for all fields when proto is disabled.
 //
 // When the named message cannot be found in the loaded proto schema, it reports a
-// structured error and returns false conservatively. This avoids terminating the
-// process from library code; callers that need an error should validate the proto
-// message type earlier in the pipeline. An error-returning signature is tracked as
-// a follow-up since the sole caller (the row parser closure) treats this as a bool.
+// structured error and returns true so the unknown field is treated as a string.
+// This avoids terminating the process from library code; callers that need an error
+// should validate the proto message type earlier in the pipeline. An error-returning
+// signature is tracked as a follow-up since the sole caller (the row parser closure)
+// treats this as a bool.
 func (p *Config) IsStrField(typeName, fieldPath string) bool {
 	if p.tp == nil {
 		return true
@@ -140,7 +141,7 @@ func (p *Config) IsStrField(typeName, fieldPath string) bool {
 			slog.String("type", typeName),
 			slog.String("field_path", fieldPath),
 		)
-		return false
+		return true
 	}
 	return IsStrField(md, strings.Split(fieldPath, ".")...)
 }
