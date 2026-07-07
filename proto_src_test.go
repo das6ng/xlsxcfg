@@ -82,6 +82,49 @@ message HeroSheet {
 }
 `
 
+const lowerListFieldProtoSource = `syntax = "proto3";
+
+message HeroSheetRow {
+    int32 ID = 1;
+}
+
+message HeroSheet {
+    repeated HeroSheetRow list = 1;
+}
+`
+
+const exactPrecedenceListFieldProtoSource = `syntax = "proto3";
+
+message ExactRow {
+    int32 ID = 1;
+}
+
+message FoldRow {
+    int32 ID = 1;
+}
+
+message HeroSheet {
+    repeated ExactRow List = 1;
+    repeated FoldRow list = 2;
+}
+`
+
+const ambiguousListFieldProtoSource = `syntax = "proto3";
+
+message UpperRow {
+    int32 ID = 1;
+}
+
+message LowerRow {
+    int32 ID = 1;
+}
+
+message HeroSheet {
+    repeated UpperRow LIST = 1;
+    repeated LowerRow list = 2;
+}
+`
+
 func makeRawModeConfig(rowTypeSuffix string) *Config {
 	return &Config{
 		ConfigFile: &ConfigFile{},
@@ -179,4 +222,68 @@ func TestResolveRowMessageType_NonListFieldRejected(t *testing.T) {
 	_, err := ResolveRowMessageType(tp, "Hero", cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a repeated message field")
+}
+
+func TestResolveRowMessageType_ListFieldCaseSensitiveByDefault(t *testing.T) {
+	tp := buildTypeProviderFromSource(t, lowerListFieldProtoSource)
+	cfg := makeRawModeConfig("SheetRow")
+	cfg.Proto.Enabled = true
+	cfg.Sheet.TypeSuffix = "Sheet"
+	cfg.Sheet.ListFieldName = "List"
+	cfg.Sheet.RowTypeSuffix = "SheetRow"
+
+	_, err := ResolveRowMessageType(tp, "Hero", cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sheet[Hero]")
+	assert.Contains(t, err.Error(), `"List"`)
+	assert.Contains(t, err.Error(), "HeroSheet")
+	assert.Contains(t, err.Error(), "not found")
+	assert.NotContains(t, err.Error(), "ambiguous")
+}
+
+func TestResolveRowMessageType_ListFieldCaseInsensitiveFallback(t *testing.T) {
+	tp := buildTypeProviderFromSource(t, lowerListFieldProtoSource)
+	cfg := makeRawModeConfig("SheetRow")
+	cfg.Proto.Enabled = true
+	cfg.Sheet.TypeSuffix = "Sheet"
+	cfg.Sheet.ListFieldName = "List"
+	cfg.Sheet.ListFieldNameCaseInsensitive = true
+	cfg.Sheet.RowTypeSuffix = "SheetRow"
+
+	got, err := ResolveRowMessageType(tp, "Hero", cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "HeroSheetRow", got)
+}
+
+func TestResolveRowMessageType_ListFieldExactMatchPrecedence(t *testing.T) {
+	tp := buildTypeProviderFromSource(t, exactPrecedenceListFieldProtoSource)
+	cfg := makeRawModeConfig("SheetRow")
+	cfg.Proto.Enabled = true
+	cfg.Sheet.TypeSuffix = "Sheet"
+	cfg.Sheet.ListFieldName = "List"
+	cfg.Sheet.ListFieldNameCaseInsensitive = true
+	cfg.Sheet.RowTypeSuffix = "SheetRow"
+
+	got, err := ResolveRowMessageType(tp, "Hero", cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "ExactRow", got)
+}
+
+func TestResolveRowMessageType_ListFieldCaseInsensitiveAmbiguous(t *testing.T) {
+	tp := buildTypeProviderFromSource(t, ambiguousListFieldProtoSource)
+	cfg := makeRawModeConfig("SheetRow")
+	cfg.Proto.Enabled = true
+	cfg.Sheet.TypeSuffix = "Sheet"
+	cfg.Sheet.ListFieldName = "List"
+	cfg.Sheet.ListFieldNameCaseInsensitive = true
+	cfg.Sheet.RowTypeSuffix = "SheetRow"
+
+	_, err := ResolveRowMessageType(tp, "Hero", cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sheet[Hero]")
+	assert.Contains(t, err.Error(), `"List"`)
+	assert.Contains(t, err.Error(), "HeroSheet")
+	assert.Contains(t, err.Error(), "ambiguous")
+	assert.Contains(t, err.Error(), "LIST")
+	assert.Contains(t, err.Error(), "list")
 }

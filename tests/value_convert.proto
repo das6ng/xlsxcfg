@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+option go_package = "github.com/dashengyeah/xlscfg/tests";
+
+message ValueConvertSheetRow {
+    int32  ID    = 1;
+    bool   Flag  = 2;
+    int32  Score = 3;
+    string Label = 4;
+}
+
+message ValueConvertSheet {
+    repeated ValueConvertSheetRow List = 1;
+}

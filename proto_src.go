@@ -125,6 +125,37 @@ func IsStrField(md protoreflect.MessageDescriptor, path ...string) bool {
 	return fd != nil && fd.Kind() == protoreflect.StringKind
 }
 
+func resolveListField(md protoreflect.MessageDescriptor, sheetName, wrapperName, fieldName string, caseInsensitive bool) (protoreflect.FieldDescriptor, error) {
+	fields := md.Fields()
+	fd := fields.ByName(protoreflect.Name(fieldName))
+	if fd != nil {
+		return fd, nil
+	}
+	if !caseInsensitive {
+		return nil, fmt.Errorf("sheet[%s] list field %q not found on %s", sheetName, fieldName, wrapperName)
+	}
+
+	var matches []protoreflect.FieldDescriptor
+	for i := 0; i < fields.Len(); i++ {
+		candidate := fields.Get(i)
+		if strings.EqualFold(string(candidate.Name()), fieldName) {
+			matches = append(matches, candidate)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, fmt.Errorf("sheet[%s] list field %q not found on %s", sheetName, fieldName, wrapperName)
+	case 1:
+		return matches[0], nil
+	default:
+		candidateNames := make([]string, len(matches))
+		for i, match := range matches {
+			candidateNames[i] = string(match.Name())
+		}
+		return nil, fmt.Errorf("sheet[%s] list field %q on %s is ambiguous for case-insensitive lookup; candidates: %s", sheetName, fieldName, wrapperName, strings.Join(candidateNames, ", "))
+	}
+}
+
 // ResolveRowMessageType returns the fully-qualified proto type name for the row
 // messages of a sheet. When proto is enabled, it reads the wrapper message
 // (resolved via sheetName + Sheet.TypeSuffix), finds the field named by
@@ -152,9 +183,9 @@ func ResolveRowMessageType(tp TypeProvider, sheetName string, cfg *Config) (stri
 		return "", fmt.Errorf("sheet[%s] wrapper %q not found in proto", sheetName, wrapperName)
 	}
 
-	fd := md.Fields().ByName(protoreflect.Name(cfg.Sheet.ListFieldName))
-	if fd == nil {
-		return "", fmt.Errorf("sheet[%s] list field %q not found on %s", sheetName, cfg.Sheet.ListFieldName, wrapperName)
+	fd, err := resolveListField(md, sheetName, wrapperName, cfg.Sheet.ListFieldName, cfg.Sheet.ListFieldNameCaseInsensitive)
+	if err != nil {
+		return "", err
 	}
 
 	if !fd.IsList() || fd.Kind() != protoreflect.MessageKind {

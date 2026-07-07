@@ -91,6 +91,7 @@ func TestDefaultConfig(t *testing.T) {
 	assert.Equal(t, 3, cfg.Sheet.DataRowStart)
 	assert.Equal(t, "Sheet", cfg.Sheet.TypeSuffix)
 	assert.Equal(t, "List", cfg.Sheet.ListFieldName)
+	assert.False(t, cfg.Sheet.ListFieldNameCaseInsensitive)
 	assert.Equal(t, "SheetRow", cfg.Sheet.RowTypeSuffix)
 	assert.True(t, cfg.Output.RawJSON.Enabled)
 	assert.False(t, cfg.Output.JSON.Enabled)

@@ -21,14 +21,32 @@ sheet:
   # config data rows' list name in the
   # sheet proto message.
   list_field_name: "List"
+  # opt-in fallback to match list_field_name ignoring case
+  # after exact lookup fails.
+  list_field_name_case_insensitive: false
   # sheet name should add this suffix
   # to find the data row proto message.
   row_type_suffix: "SheetRow"
-  # optional prefix or suffix that marks a sheet for
-  # transposed parsing (column-per-record).
-  # e.g. "~" means sheet "Hero~" or "~Hero" is parsed
-  # column-wise. the mark is stripped before
-  # proto type lookup.
+  # transposed parsing (column-per-record) config.
+  # mark is an optional prefix or suffix that marks a sheet
+  # for column-wise parsing. e.g. "~" means sheet "Hero~"
+  # or "~Hero" is parsed column-wise. the mark is stripped
+  # before proto type lookup.
+  transpose:
+    mark: ""
+    # columns that are comments in transposed sheets.
+    # when omitted, falls back to sheet.comment_rows.
+    comment_cols: [ 1 ]
+    # column containing metadata in transposed sheets.
+    # when omitted or 0, falls back to sheet.meta_row.
+    meta_col: 2
+    # first column containing config data in transposed sheets.
+    # when omitted or 0, falls back to sheet.data_row_start.
+    data_col_start: 3
+    # number of data columns to parse. 0 means unbounded.
+    data_col_count: 0
+  # legacy compatibility: still supported when
+  # sheet.transpose.mark is empty.
   transpose_mark: ""
 
 # optional constant value replacement config
@@ -46,6 +64,26 @@ constant:
     r: "]"
   # xlsx files containing key-value constant sheets
   files: []
+
+# optional cell-value conversion config (proto mode only).
+# Teaches the row parser extra spellings for scalar numeric and boolean
+# proto fields so spreadsheet authors can use "TRUE"/"false"/"3.14"
+# instead of the legacy "0"/"1" convention. Lookup is exact and
+# case-sensitive — "TRUE", "true", and "True" are distinct keys.
+# Has no effect when proto.enabled is false (raw mode returns every
+# cell as a string verbatim).
+# value_convert:
+#   enabled: true
+#   # cell text → int64 for any numeric proto kind (int32/int64/uint*/float/double)
+#   to_number:
+#     "true": 1
+#     "yes": 1
+#     "on": 1
+#   # cell text → bool for proto bool fields only
+#   to_bool:
+#     "TRUE": true
+#     "False": false
+#     "yes": true
 
 # output file config
 output:

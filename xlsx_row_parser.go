@@ -146,22 +146,50 @@ func resolveEnumValue(fd protoreflect.FieldDescriptor, cellValue string) (int64,
 // convertVal converts a cell's string value to the appropriate Go type based on
 // the proto field type. Empty values in non-string fields default to "0". Constant
 // references (e.g., [Key]) are resolved before type conversion.
+//
+// When value_convert is enabled and the target field is a scalar numeric or boolean
+// proto kind, the post-constant cell text is looked up in the configured maps
+// (to_number / to_bool) and the mapped value is returned immediately — bypassing
+// strconv.ParseInt and the parse-error path. Map lookup is case-sensitive and a
+// miss falls through to the existing parse behavior unchanged.
 func (p *rowParser) convertVal(typePath, fullIdent, v string) any {
 	if p.param.ConstData != nil {
 		if resolved, ok := p.param.ConstData.Get(v); ok {
 			v = resolved
 		}
 	}
+	vc := p.param.ConfigFile.ValueConvert
+	var fd protoreflect.FieldDescriptor
+	if vc.Enabled {
+		fd = p.getFieldDesc(typePath)
+	}
 	var res any
 	if p.isStr(typePath) {
 		res = v
-	} else if fd := p.getFieldDesc(typePath); fd != nil && fd.Kind() == protoreflect.EnumKind {
+	} else if fd != nil && fd.Kind() == protoreflect.EnumKind {
 		if v == "" {
 			v = "0"
 		}
 		n, e := resolveEnumValue(fd, v)
 		if e != nil {
 			p.errStack = append(p.errStack, fmt.Errorf("parse col[%s]: %v", fullIdent, e))
+		} else {
+			res = n
+		}
+	} else if fd != nil && vc.Enabled && isValueConvertKind(fd.Kind()) {
+		// Hit returns the mapped typed value (int64 for numeric kinds, bool for BoolKind)
+		// without touching errStack. Miss (zero value + !ok) falls through to the
+		// numeric parse path below, preserving the existing "parse col[...] as number
+		// failed" error for non-numeric cells the user did not explicitly cover.
+		if mapped, ok := lookupValueConvert(vc, fd.Kind(), v); ok {
+			return mapped
+		}
+		if v == "" {
+			v = "0"
+		}
+		n, e := strconv.ParseInt(v, 10, 64)
+		if e != nil {
+			p.errStack = append(p.errStack, fmt.Errorf("parse col[%s] as number failed: %v", fullIdent, e))
 		} else {
 			res = n
 		}
@@ -177,6 +205,34 @@ func (p *rowParser) convertVal(typePath, fullIdent, v string) any {
 		}
 	}
 	return res
+}
+
+// isValueConvertKind reports whether the proto kind participates in value_convert
+// mapping. Only scalar numeric and boolean kinds are in scope; string, enum,
+// message, and container kinds deliberately fall through to the existing parse.
+func isValueConvertKind(k protoreflect.Kind) bool {
+	switch k {
+	case protoreflect.BoolKind,
+		protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind,
+		protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind,
+		protoreflect.Uint32Kind, protoreflect.Fixed32Kind,
+		protoreflect.Uint64Kind, protoreflect.Fixed64Kind,
+		protoreflect.FloatKind, protoreflect.DoubleKind:
+		return true
+	}
+	return false
+}
+
+// lookupValueConvert consults the configured maps for the given proto kind.
+// BoolKind reads ToBool; any numeric kind reads ToNumber. Returns (zero, false)
+// on a miss so callers can fall through to the existing parse path unchanged.
+func lookupValueConvert(vc ValueConvert, k protoreflect.Kind, cell string) (any, bool) {
+	if k == protoreflect.BoolKind {
+		v, ok := vc.ToBool[cell]
+		return v, ok
+	}
+	n, ok := vc.ToNumber[cell]
+	return n, ok
 }
 
 // metaList registers getter/setter closures for a list (repeated field) segment.

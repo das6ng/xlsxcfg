@@ -24,6 +24,26 @@ type JSONOutputFormat struct {
 	Indent       string `yaml:"indent"` // e.g. "  "; empty produces compact JSON
 }
 
+// ValueConvert configures opt-in string→typed mappings for cell values targeting
+// scalar numeric and boolean proto fields. Lookup is case-sensitive, runs after
+// constant resolution and before strconv.ParseInt, and only fires for fields whose
+// proto kind is BoolKind or one of the numeric Kinds. Has no effect when Enabled
+// is false or when proto is disabled (the parser falls back to string verbatim).
+type ValueConvert struct {
+	Enabled  bool             `yaml:"enabled"`   // master switch; false means maps are ignored entirely
+	ToNumber map[string]int64 `yaml:"to_number"` // cell text → int64 for numeric proto fields
+	ToBool   map[string]bool  `yaml:"to_bool"`   // cell text → bool for proto bool fields
+}
+
+// TransposeSheetConfig configures column-per-record parsing for transposed sheets.
+type TransposeSheetConfig struct {
+	Mark         string `yaml:"mark"`           // prefix/suffix marking transposed sheets; overrides Sheet.TransposeMark when set
+	CommentCols  []int  `yaml:"comment_cols"`   // 1-based column indices to skip; falls back to Sheet.CommentRows when nil
+	MetaCol      int    `yaml:"meta_col"`       // 1-based metadata column; falls back to Sheet.MetaRow when zero
+	DataColStart int    `yaml:"data_col_start"` // 1-based data start column; falls back to Sheet.DataRowStart when zero
+	DataColCount int    `yaml:"data_col_count"` // 0 means unbounded; positive limits data columns; negative is invalid
+}
+
 // ConfigFile represents the YAML configuration that controls how xlsx sheets map to
 // proto messages and how output is written.
 type ConfigFile struct {
@@ -36,19 +56,25 @@ type ConfigFile struct {
 
 	// Sheet configures row classification and sheet-to-proto name mapping.
 	Sheet struct {
-		CommentRows   []int  `yaml:"comment_rows"`    // 1-based row indices to skip
-		MetaRow       int    `yaml:"meta_row"`        // 1-based row index for metadata/type hints
-		DataRowStart  int    `yaml:"data_row_start"`  // 1-based; must be > MetaRow
-		TypeSuffix    string `yaml:"type_suffix"`     // e.g. "Sheet" → "Hero" maps to "HeroSheet"
-		ListFieldName string `yaml:"list_field_name"` // e.g. "rows" in `repeated HeroSheetRow rows = 1;`
-		RowTypeSuffix string `yaml:"row_type_suffix"` // e.g. "SheetRow" → "Hero" maps to "HeroSheetRow"
-		TransposeMark string `yaml:"transpose_mark"`  // prefix/suffix marking transposed sheets (e.g. "~")
-		IgnoreMark    string `yaml:"ignore_mark"`     // prefix/suffix marking ignored sheets (e.g. "!")
+		CommentRows                  []int                `yaml:"comment_rows"`                     // 1-based row indices to skip
+		MetaRow                      int                  `yaml:"meta_row"`                         // 1-based row index for metadata/type hints
+		DataRowStart                 int                  `yaml:"data_row_start"`                   // 1-based; must be > MetaRow
+		TypeSuffix                   string               `yaml:"type_suffix"`                      // e.g. "Sheet" → "Hero" maps to "HeroSheet"
+		ListFieldName                string               `yaml:"list_field_name"`                  // e.g. "rows" in `repeated HeroSheetRow rows = 1;`
+		ListFieldNameCaseInsensitive bool                 `yaml:"list_field_name_case_insensitive"` // opt-in EqualFold fallback after exact list_field_name lookup
+		RowTypeSuffix                string               `yaml:"row_type_suffix"`                  // e.g. "SheetRow" → "Hero" maps to "HeroSheetRow"
+		Transpose                    TransposeSheetConfig `yaml:"transpose"`                        // column-per-record parsing config
+		TransposeMark                string               `yaml:"transpose_mark"`                   // legacy prefix/suffix marking transposed sheets (e.g. "~")
+		IgnoreMark                   string               `yaml:"ignore_mark"`                      // prefix/suffix marking ignored sheets (e.g. "!")
 	} `yaml:"sheet"`
 
 	// Constant configures optional key-value constant loading from xlsx files.
 	// Cell values matching [Key] are replaced with the corresponding constant value.
 	Constant constant.Config `yaml:"constant"`
+
+	// ValueConvert configures opt-in string→typed mappings for scalar numeric
+	// and boolean proto fields. See ValueConvert for semantics.
+	ValueConvert ValueConvert `yaml:"value_convert"`
 
 	// Output configures where and how converted data is written.
 	Output struct {
@@ -172,10 +198,51 @@ func (c *ConfigFile) IsSourceOrder() bool {
 	return c.FieldOrder() == "source"
 }
 
+// EffectiveTransposeMark returns the configured transposed sheet marker.
+// The nested sheet.transpose.mark takes precedence over legacy sheet.transpose_mark.
+func (c *ConfigFile) EffectiveTransposeMark() string {
+	if c.Sheet.Transpose.Mark != "" {
+		return c.Sheet.Transpose.Mark
+	}
+	return c.Sheet.TransposeMark
+}
+
+// EffectiveTransposeCommentCols returns comment columns for transposed sheets.
+// A nil sheet.transpose.comment_cols falls back to sheet.comment_rows; an empty
+// configured list means no comment columns.
+func (c *ConfigFile) EffectiveTransposeCommentCols() []int {
+	if c.Sheet.Transpose.CommentCols != nil {
+		return c.Sheet.Transpose.CommentCols
+	}
+	return c.Sheet.CommentRows
+}
+
+// EffectiveTransposeMetaCol returns the metadata column for transposed sheets.
+func (c *ConfigFile) EffectiveTransposeMetaCol() int {
+	if c.Sheet.Transpose.MetaCol != 0 {
+		return c.Sheet.Transpose.MetaCol
+	}
+	return c.Sheet.MetaRow
+}
+
+// EffectiveTransposeDataColStart returns the first data column for transposed sheets.
+func (c *ConfigFile) EffectiveTransposeDataColStart() int {
+	if c.Sheet.Transpose.DataColStart != 0 {
+		return c.Sheet.Transpose.DataColStart
+	}
+	return c.Sheet.DataRowStart
+}
+
+// EffectiveTransposeDataColCount returns the configured transposed data column limit.
+// Zero means unbounded.
+func (c *ConfigFile) EffectiveTransposeDataColCount() int {
+	return c.Sheet.Transpose.DataColCount
+}
+
 // IsTransposed reports whether sheetName should be parsed column-per-record
 // instead of row-per-record.
 func (c *ConfigFile) IsTransposed(sheetName string) bool {
-	mark := c.Sheet.TransposeMark
+	mark := c.EffectiveTransposeMark()
 	return mark != "" && (strings.HasPrefix(sheetName, mark) || strings.HasSuffix(sheetName, mark))
 }
 
@@ -185,12 +252,12 @@ func (c *ConfigFile) IsIgnored(sheetName string) bool {
 	return mark != "" && (strings.HasPrefix(sheetName, mark) || strings.HasSuffix(sheetName, mark))
 }
 
-// StripTransposeMark removes the leading or trailing TransposeMark from sheetName.
+// StripTransposeMark removes the leading or trailing effective transpose mark from sheetName.
 func (c *ConfigFile) StripTransposeMark(sheetName string) string {
 	if !c.IsTransposed(sheetName) {
 		return sheetName
 	}
-	mark := c.Sheet.TransposeMark
+	mark := c.EffectiveTransposeMark()
 	if strings.HasPrefix(sheetName, mark) {
 		return sheetName[len(mark):]
 	}
@@ -218,6 +285,32 @@ func (p *Config) IsData(i int, row []string) bool {
 	return i+1 >= p.Sheet.DataRowStart
 }
 
+// IsTransposeComment reports whether the column at 0-based index i is a comment column.
+func (p *Config) IsTransposeComment(i int, col []string) bool {
+	for _, l := range p.ConfigFile.EffectiveTransposeCommentCols() {
+		if l == i+1 {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTransposeMeta reports whether the column at 0-based index i is the metadata column.
+func (p *Config) IsTransposeMeta(i int, col []string) bool {
+	return i+1 == p.ConfigFile.EffectiveTransposeMetaCol()
+}
+
+// IsTransposeData reports whether the column at 0-based index i is a data column.
+func (p *Config) IsTransposeData(i int, col []string) bool {
+	colNum := i + 1
+	start := p.ConfigFile.EffectiveTransposeDataColStart()
+	if colNum < start {
+		return false
+	}
+	count := p.ConfigFile.EffectiveTransposeDataColCount()
+	return count == 0 || colNum < start+count
+}
+
 // Validate checks that the configuration is well-formed: data_row_start > meta_row,
 // no comment/meta overlap, suffixes and proto files set when proto is enabled,
 // and at least one output format enabled.
@@ -228,6 +321,30 @@ func (c *ConfigFile) Validate() error {
 	for _, cr := range c.Sheet.CommentRows {
 		if cr == c.Sheet.MetaRow {
 			return fmt.Errorf("sheet.meta_row (%d) must not overlap with sheet.comment_rows", c.Sheet.MetaRow)
+		}
+	}
+	if c.EffectiveTransposeDataColCount() < 0 {
+		return fmt.Errorf("sheet.transpose.data_col_count (%d) must be non-negative", c.EffectiveTransposeDataColCount())
+	}
+	if c.EffectiveTransposeMark() != "" {
+		metaCol := c.EffectiveTransposeMetaCol()
+		dataColStart := c.EffectiveTransposeDataColStart()
+		if metaCol <= 0 {
+			return fmt.Errorf("sheet.transpose.meta_col (%d) must be positive", metaCol)
+		}
+		if dataColStart <= 0 {
+			return fmt.Errorf("sheet.transpose.data_col_start (%d) must be positive", dataColStart)
+		}
+		if dataColStart <= metaCol {
+			return fmt.Errorf("sheet.transpose.data_col_start (%d) must be greater than sheet.transpose.meta_col (%d)", dataColStart, metaCol)
+		}
+		for _, cc := range c.EffectiveTransposeCommentCols() {
+			if cc <= 0 {
+				return fmt.Errorf("sheet.transpose.comment_cols contains non-positive column (%d)", cc)
+			}
+			if cc == metaCol {
+				return fmt.Errorf("sheet.transpose.meta_col (%d) must not overlap with sheet.transpose.comment_cols", metaCol)
+			}
 		}
 	}
 	// Proto-required validation

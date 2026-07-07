@@ -2,10 +2,12 @@ package xlsxcfg
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/xuri/excelize/v2"
 )
 
 // TestIterXlsxFilesStreaming verifies the streaming iterator API (IterXlsxFiles)
@@ -22,14 +24,16 @@ func TestIterXlsxFilesStreaming(t *testing.T) {
 			ImportPath: []string{"tests"},
 		},
 		Sheet: struct {
-			CommentRows   []int  `yaml:"comment_rows"`
-			MetaRow       int    `yaml:"meta_row"`
-			DataRowStart  int    `yaml:"data_row_start"`
-			TypeSuffix    string `yaml:"type_suffix"`
-			ListFieldName string `yaml:"list_field_name"`
-			RowTypeSuffix string `yaml:"row_type_suffix"`
-			TransposeMark string `yaml:"transpose_mark"`
-			IgnoreMark    string `yaml:"ignore_mark"`
+			CommentRows                  []int                `yaml:"comment_rows"`
+			MetaRow                      int                  `yaml:"meta_row"`
+			DataRowStart                 int                  `yaml:"data_row_start"`
+			TypeSuffix                   string               `yaml:"type_suffix"`
+			ListFieldName                string               `yaml:"list_field_name"`
+			ListFieldNameCaseInsensitive bool                 `yaml:"list_field_name_case_insensitive"`
+			RowTypeSuffix                string               `yaml:"row_type_suffix"`
+			Transpose                    TransposeSheetConfig `yaml:"transpose"`
+			TransposeMark                string               `yaml:"transpose_mark"`
+			IgnoreMark                   string               `yaml:"ignore_mark"`
 		}{
 			CommentRows:   []int{1},
 			MetaRow:       2,
@@ -230,14 +234,16 @@ func makeTestConfig(protoFile string) *ConfigFile {
 			ImportPath: []string{"tests"},
 		},
 		Sheet: struct {
-			CommentRows   []int  `yaml:"comment_rows"`
-			MetaRow       int    `yaml:"meta_row"`
-			DataRowStart  int    `yaml:"data_row_start"`
-			TypeSuffix    string `yaml:"type_suffix"`
-			ListFieldName string `yaml:"list_field_name"`
-			RowTypeSuffix string `yaml:"row_type_suffix"`
-			TransposeMark string `yaml:"transpose_mark"`
-			IgnoreMark    string `yaml:"ignore_mark"`
+			CommentRows                  []int                `yaml:"comment_rows"`
+			MetaRow                      int                  `yaml:"meta_row"`
+			DataRowStart                 int                  `yaml:"data_row_start"`
+			TypeSuffix                   string               `yaml:"type_suffix"`
+			ListFieldName                string               `yaml:"list_field_name"`
+			ListFieldNameCaseInsensitive bool                 `yaml:"list_field_name_case_insensitive"`
+			RowTypeSuffix                string               `yaml:"row_type_suffix"`
+			Transpose                    TransposeSheetConfig `yaml:"transpose"`
+			TransposeMark                string               `yaml:"transpose_mark"`
+			IgnoreMark                   string               `yaml:"ignore_mark"`
 		}{
 			CommentRows:   []int{1},
 			MetaRow:       2,
@@ -261,4 +267,155 @@ func makeTestConfig(protoFile string) *ConfigFile {
 			},
 		},
 	}
+}
+
+func TestTransposeConfigMarkerPrecedenceAndLegacyFallback(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Sheet.TransposeMark = "~"
+
+	assert.Equal(t, "~", cfg.EffectiveTransposeMark())
+	assert.True(t, cfg.IsTransposed("Flat~"))
+	assert.Equal(t, "Flat", cfg.StripTransposeMark("Flat~"))
+	assert.Equal(t, []int{1}, cfg.EffectiveTransposeCommentCols())
+	assert.Equal(t, 2, cfg.EffectiveTransposeMetaCol())
+	assert.Equal(t, 3, cfg.EffectiveTransposeDataColStart())
+
+	cfg.Sheet.Transpose.Mark = "^"
+	assert.Equal(t, "^", cfg.EffectiveTransposeMark())
+	assert.True(t, cfg.IsTransposed("^Flat"))
+	assert.False(t, cfg.IsTransposed("Flat~"))
+	assert.Equal(t, "Flat", cfg.StripTransposeMark("^Flat"))
+}
+
+func TestTransposeConfigValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*ConfigFile)
+		wantErr string
+	}{
+		{
+			name: "data start before meta",
+			mutate: func(cfg *ConfigFile) {
+				cfg.Sheet.Transpose.Mark = "~"
+				cfg.Sheet.Transpose.MetaCol = 4
+				cfg.Sheet.Transpose.DataColStart = 4
+			},
+			wantErr: "sheet.transpose.data_col_start",
+		},
+		{
+			name: "metadata overlaps comments",
+			mutate: func(cfg *ConfigFile) {
+				cfg.Sheet.Transpose.Mark = "~"
+				cfg.Sheet.Transpose.CommentCols = []int{2}
+				cfg.Sheet.Transpose.MetaCol = 2
+				cfg.Sheet.Transpose.DataColStart = 3
+			},
+			wantErr: "sheet.transpose.meta_col",
+		},
+		{
+			name: "negative data count",
+			mutate: func(cfg *ConfigFile) {
+				cfg.Sheet.Transpose.Mark = "~"
+				cfg.Sheet.Transpose.DataColCount = -1
+			},
+			wantErr: "sheet.transpose.data_col_count",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestIterXlsxFilesTransposedUsesIndependentLayoutAndDataColCount(t *testing.T) {
+	xlsxPath := writeTransposedTestWorkbook(t)
+	cfg := DefaultConfig()
+	cfg.Sheet.Transpose.Mark = "^"
+	cfg.Sheet.Transpose.CommentCols = []int{2}
+	cfg.Sheet.Transpose.MetaCol = 3
+	cfg.Sheet.Transpose.DataColStart = 4
+	cfg.Sheet.Transpose.DataColCount = 2
+	require.NoError(t, cfg.Validate())
+
+	rowsBySheet, err := LoadXlsxFiles(context.Background(), NewConfig(cfg, nil), xlsxPath)
+	require.NoError(t, err)
+	rows := rowsBySheet["^Flat"]
+	require.Len(t, rows, 2)
+
+	row0 := rows[0].(*OrderedMap)
+	id0, _ := row0.Get("ID")
+	name0, _ := row0.Get("Name")
+	count0, _ := row0.Get("Count")
+	assert.Equal(t, "1", id0)
+	assert.Equal(t, "Alice", name0)
+	assert.Equal(t, "100", count0)
+
+	row1 := rows[1].(*OrderedMap)
+	id1, _ := row1.Get("ID")
+	name1, _ := row1.Get("Name")
+	count1, _ := row1.Get("Count")
+	assert.Equal(t, "2", id1)
+	assert.Equal(t, "Bob", name1)
+	assert.Equal(t, "200", count1)
+}
+
+func TestIterXlsxFilesTransposedUnboundedDataColumns(t *testing.T) {
+	xlsxPath := writeTransposedTestWorkbook(t)
+	cfg := DefaultConfig()
+	cfg.Sheet.Transpose.Mark = "^"
+	cfg.Sheet.Transpose.CommentCols = []int{2}
+	cfg.Sheet.Transpose.MetaCol = 3
+	cfg.Sheet.Transpose.DataColStart = 4
+	require.NoError(t, cfg.Validate())
+
+	rowsBySheet, err := LoadXlsxFiles(context.Background(), NewConfig(cfg, nil), xlsxPath)
+	require.NoError(t, err)
+	rows := rowsBySheet["^Flat"]
+	require.Len(t, rows, 3)
+
+	row2 := rows[2].(*OrderedMap)
+	id2, _ := row2.Get("ID")
+	name2, _ := row2.Get("Name")
+	count2, _ := row2.Get("Count")
+	assert.Equal(t, "3", id2)
+	assert.Equal(t, "Carol", name2)
+	assert.Equal(t, "300", count2)
+}
+
+func writeTransposedTestWorkbook(t *testing.T) string {
+	t.Helper()
+
+	f := excelize.NewFile()
+	defer f.Close()
+	const sheet = "^Flat"
+	_, err := f.NewSheet(sheet)
+	require.NoError(t, err)
+	require.NoError(t, f.DeleteSheet("Sheet1"))
+
+	rows := [][]any{
+		{"ignored normal row setting", "", "", ""},
+		{"comment", "do not parse", "", ""},
+		{"ID", "Name", "Count", ""},
+		{"1", "Alice", "100", ""},
+		{"2", "Bob", "200", ""},
+		{"3", "Carol", "300", ""},
+	}
+	for colIdx, col := range rows {
+		colName, err := excelize.ColumnNumberToName(colIdx + 1)
+		require.NoError(t, err)
+		for rowIdx, val := range col {
+			cell := colName + string(rune('1'+rowIdx))
+			require.NoError(t, f.SetCellValue(sheet, cell, val))
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "transpose.xlsx")
+	require.NoError(t, f.SaveAs(path))
+	return path
 }

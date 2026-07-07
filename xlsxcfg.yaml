@@ -1,0 +1,132 @@
+# Protocol Buffer schemas
+proto:
+  enabled: true
+  # proto files need to parse.
+  files: [ "example.proto" ]
+  # proto message import paths.
+  import_path: [ "." ]
+
+# xlsx sheet config
+sheet:
+  # rows that is comment, will ignore
+  # in parsing
+  comment_rows: [ 1 ]
+  # row contains metadata
+  meta_row: 2
+  # rows contain config data from this
+  data_row_start: 3
+  # sheet name should add this suffix
+  # to find the proto message.
+  type_suffix: "Sheet"
+  # config data rows' list name in the
+  # sheet proto message.
+  list_field_name: "List"
+  # opt-in fallback to match list_field_name ignoring case
+  # after exact lookup fails.
+  list_field_name_case_insensitive: false
+  # sheet name should add this suffix
+  # to find the data row proto message.
+  row_type_suffix: "SheetRow"
+  # transposed parsing (column-per-record) config.
+  # mark is an optional prefix or suffix that marks a sheet
+  # for column-wise parsing. e.g. "~" means sheet "Hero~"
+  # or "~Hero" is parsed column-wise. the mark is stripped
+  # before proto type lookup.
+  transpose:
+    mark: ""
+    # columns that are comments in transposed sheets.
+    # when omitted, falls back to sheet.comment_rows.
+    comment_cols: [ 1 ]
+    # column containing metadata in transposed sheets.
+    # when omitted or 0, falls back to sheet.meta_row.
+    meta_col: 2
+    # first column containing config data in transposed sheets.
+    # when omitted or 0, falls back to sheet.data_row_start.
+    data_col_start: 3
+    # number of data columns to parse. 0 means unbounded.
+    data_col_count: 0
+  # legacy compatibility: still supported when
+  # sheet.transpose.mark is empty.
+  transpose_mark: ""
+
+# optional constant value replacement config
+# cell values matching ref_quote delimiters (e.g. [Key])
+# are replaced with the corresponding constant value.
+constant:
+  enabled: false
+  # number of leading rows to skip in constant sheets
+  skip_rows: 1
+  # prefix that marks a key as a comment line
+  comment: "#"
+  # delimiters wrapping reference keys in cell values
+  ref_quote:
+    l: "["
+    r: "]"
+  # xlsx files containing key-value constant sheets
+  files: []
+
+# optional cell-value conversion config (proto mode only).
+# Teaches the row parser extra spellings for scalar numeric and boolean
+# proto fields so spreadsheet authors can use "TRUE"/"false"/"3.14"
+# instead of the legacy "0"/"1" convention. Lookup is exact and
+# case-sensitive — "TRUE", "true", and "True" are distinct keys.
+# Has no effect when proto.enabled is false (raw mode returns every
+# cell as a string verbatim).
+# value_convert:
+#   enabled: true
+#   # cell text → int64 for any numeric proto kind (int32/int64/uint*/float/double)
+#   to_number:
+#     "true": 1
+#     "yes": 1
+#     "on": 1
+#   # cell text → bool for proto bool fields only
+#   to_bool:
+#     "TRUE": true
+#     "False": false
+#     "yes": true
+
+# output file config
+output:
+  # output dir
+  dir: "."
+  # field order for proto-validated output:
+  # "schema" (default) — order by proto field number
+  # "source" — order by xlsx source column order
+  field_order: "schema"
+  # no schema, just transform raw sheet data
+  raw_json:
+    enabled: true
+    # output dir, specific for raw_json
+    dir: "."
+    # output file extension, default 'json'
+    extension: "json"
+    indent: "  "
+  # no schema, just transform raw sheet data
+  raw_msgpack:
+    enabled: true
+    # output dir
+    dir: "" # inherits `output.dir` when empty or not configured.
+    # output file extension, default 'msgpack'
+    extension: "msgpack"
+  # validated by protobuf schema, serialized to json
+  json:
+    enabled: true
+    # output dir
+    dir: "."
+    # output file extension, default 'json'
+    extension: "json"
+    indent: "  "
+  # validated by protobuf schema, serialized to msgpack binary format
+  msgpack:
+    enabled: true
+    # output dir
+    dir: "."
+    # output file extension, default 'msgpack'
+    extension: "msgpack"
+  # validated by protobuf schema, serialized to protobuf binary
+  pb_bytes:
+    enabled: true
+    # output dir
+    dir: "."
+    # output file extension, default 'bytes'
+    extension: "bytes"

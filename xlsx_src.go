@@ -134,8 +134,7 @@ func makeRowIter(ctx context.Context, param *Config, rows *excelize.Rows, typeNa
 }
 
 // makeColIter creates a column iterator for transposed sheets, where each column
-// is one logical row. Row indices (meta_row, comment_rows, data_row_start) apply
-// to column indices in this mode.
+// is one logical row. Transpose layout settings apply to column indices in this mode.
 func makeColIter(ctx context.Context, param *Config, cols *excelize.Cols, typeName string) iter.Seq2[*OrderedMap, error] {
 	rp := newRowParser(typeName, param)
 	colNum := 0
@@ -151,11 +150,11 @@ func makeColIter(ctx context.Context, param *Config, cols *excelize.Cols, typeNa
 			n := colNum
 			colNum++
 
-			if param.IsMeta(n, cells) {
+			if param.IsTransposeMeta(n, cells) {
 				rp.Meta(ctx, cells)
 				hasMeta = true
-			} else if param.IsComment(n, cells) {
-			} else if param.IsData(n, cells) && hasMeta {
+			} else if param.IsTransposeComment(n, cells) {
+			} else if param.IsTransposeData(n, cells) && hasMeta {
 				rowData, err := rp.Parse(ctx, cells)
 				if err != nil {
 					yield(nil, err)
