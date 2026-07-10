@@ -4,7 +4,12 @@ package constant
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -12,7 +17,7 @@ import (
 
 // Config holds the YAML configuration for the constant loader.
 type Config struct {
-	Enabled  bool `yaml:"enabled"`
+	Enabled bool `yaml:"enabled"`
 	// SkipRows is the number of leading rows to skip (e.g. 1 to skip a header row).
 	SkipRows int `yaml:"skip_rows"`
 	// Comment is the prefix that marks a key as a comment line (e.g. "#").
@@ -22,7 +27,7 @@ type Config struct {
 		L string `yaml:"l"`
 		R string `yaml:"r"`
 	} `yaml:"ref_quote"`
-	// Files is the list of .xlsx paths. Each sheet expects two columns: key, value.
+	// Files is the list of .xlsx, .csv, or .json paths. Each source expects two columns/fields: key, value.
 	Files []string `yaml:"files"`
 }
 
@@ -32,7 +37,7 @@ type Data struct {
 	data   map[string]string
 }
 
-// Load reads all configured xlsx files and returns key-value pairs. Later files overwrite earlier keys.
+// Load reads all configured constant files and returns key-value pairs. Later files overwrite earlier keys.
 func Load(ctx context.Context, c *Config) (data *Data, err error) {
 	data = &Data{config: c, data: map[string]string{}}
 	if c == nil || !c.Enabled {
@@ -80,9 +85,23 @@ func (d *Data) ExportJSON(ctx context.Context) (data []byte, err error) {
 	return
 }
 
-// loadFile reads a single xlsx file, extracting key-value pairs from each sheet.
+// loadFile reads a single constants file, extracting key-value pairs.
+func (d *Data) loadFile(ctx context.Context, file string) error {
+	switch ext := strings.ToLower(filepath.Ext(file)); ext {
+	case ".xlsx":
+		return d.loadXLSX(ctx, file)
+	case ".csv":
+		return d.loadCSV(ctx, file)
+	case ".json":
+		return d.loadJSON(ctx, file)
+	default:
+		return fmt.Errorf("unsupported constant file extension for %q: %q", file, ext)
+	}
+}
+
+// loadXLSX reads a single xlsx file, extracting key-value pairs from each sheet.
 // Keys wrapped in RefQuote delimiters are stripped to bare form for lookup.
-func (d *Data) loadFile(_ context.Context, file string) error {
+func (d *Data) loadXLSX(_ context.Context, file string) error {
 	f, err := excelize.OpenFile(file)
 	if err != nil {
 		return err
@@ -98,7 +117,7 @@ func (d *Data) loadFile(_ context.Context, file string) error {
 		n := 0
 		for rows.Next() {
 			n++
-			if n < d.config.SkipRows {
+			if d.shouldSkipRow(n) {
 				continue
 			}
 			cells, err := rows.Columns()
@@ -108,17 +127,116 @@ func (d *Data) loadFile(_ context.Context, file string) error {
 			if len(cells) < 2 {
 				continue
 			}
-			key := cells[0]
-			if d.config.Comment != "" && strings.HasPrefix(key, d.config.Comment) {
-				continue
-			}
-			// Strip ref_quote delimiters so xlsx can show keys like "[HeroHP]" for clarity
-			if d.config.RefQuote.L != "" {
-				key = strings.TrimPrefix(key, d.config.RefQuote.L)
-				key = strings.TrimSuffix(key, d.config.RefQuote.R)
-			}
-			d.data[key] = cells[1]
+			d.insert(cells[0], cells[1])
 		}
 	}
 	return nil
+}
+
+func (d *Data) loadCSV(_ context.Context, file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	reader := csv.NewReader(f)
+	reader.FieldsPerRecord = -1
+	n := 0
+	for {
+		record, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read constant csv %q: %w", file, err)
+		}
+		n++
+		if d.shouldSkipRow(n) {
+			continue
+		}
+		if len(record) < 2 {
+			continue
+		}
+		d.insert(record[0], record[1])
+	}
+	return nil
+}
+
+func (d *Data) loadJSON(_ context.Context, file string) error {
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+
+	var records []json.RawMessage
+	if err := json.Unmarshal(content, &records); err != nil {
+		return fmt.Errorf("read constant json %q: %w", file, err)
+	}
+
+	for i, record := range records {
+		if d.shouldSkipRow(i + 1) {
+			continue
+		}
+		key, value, err := parseJSONRecord(record)
+		if err != nil {
+			return fmt.Errorf("read constant json %q: record %d: %w", file, i+1, err)
+		}
+		d.insert(key, value)
+	}
+	return nil
+}
+
+func parseJSONRecord(record json.RawMessage) (string, string, error) {
+	var tuple []json.RawMessage
+	if err := json.Unmarshal(record, &tuple); err == nil {
+		if len(tuple) < 2 {
+			return "", "", fmt.Errorf("tuple record requires at least 2 elements")
+		}
+		var key, value string
+		if err := json.Unmarshal(tuple[0], &key); err != nil {
+			return "", "", fmt.Errorf("tuple key must be a string")
+		}
+		if err := json.Unmarshal(tuple[1], &value); err != nil {
+			return "", "", fmt.Errorf("tuple value must be a string")
+		}
+		return key, value, nil
+	}
+
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(record, &object); err == nil {
+		keyRaw, ok := object["key"]
+		if !ok {
+			return "", "", fmt.Errorf("object record requires key")
+		}
+		valueRaw, ok := object["value"]
+		if !ok {
+			return "", "", fmt.Errorf("object record requires value")
+		}
+		var key, value string
+		if err := json.Unmarshal(keyRaw, &key); err != nil {
+			return "", "", fmt.Errorf("object key must be a string")
+		}
+		if err := json.Unmarshal(valueRaw, &value); err != nil {
+			return "", "", fmt.Errorf("object value must be a string")
+		}
+		return key, value, nil
+	}
+
+	return "", "", fmt.Errorf("record must be a tuple array or object")
+}
+
+func (d *Data) shouldSkipRow(row int) bool {
+	return row <= d.config.SkipRows
+}
+
+func (d *Data) insert(key, value string) {
+	if d.config.Comment != "" && strings.HasPrefix(key, d.config.Comment) {
+		return
+	}
+	if d.config.RefQuote.L != "" {
+		key = strings.TrimPrefix(key, d.config.RefQuote.L)
+		key = strings.TrimSuffix(key, d.config.RefQuote.R)
+	}
+	d.data[key] = value
 }
