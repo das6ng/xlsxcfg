@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+option go_package = "github.com/das6ng/xlsxcfg/tests/packed_repeated";
+
+message PackedRow {
+    int32          ID     = 1;
+    string         Name   = 2;
+    repeated int32 Ids    = 3;
+    repeated string Tags  = 4;
+    repeated int64 Scores = 5;
+}
+
+message PackedSheet {
+    repeated PackedRow List = 1;
+}

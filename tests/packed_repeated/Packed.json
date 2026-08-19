@@ -1,0 +1,59 @@
+{
+  "List": [
+    {
+      "ID": 1,
+      "Name": "Alpha",
+      "Ids": [
+        1,
+        2,
+        3
+      ],
+      "Tags": [
+        "go",
+        "rust",
+        "python"
+      ],
+      "Scores": [
+        "100",
+        "200"
+      ]
+    },
+    {
+      "ID": 2,
+      "Name": "Beta",
+      "Ids": [
+        10,
+        20,
+        30
+      ],
+      "Tags": [
+        "fast",
+        "stable"
+      ],
+      "Scores": [
+        "5",
+        "6"
+      ]
+    },
+    {
+      "ID": 3,
+      "Name": "Gamma"
+    },
+    {
+      "ID": 4,
+      "Name": "Delta",
+      "Ids": [
+        7,
+        9
+      ],
+      "Tags": [
+        "left",
+        "right"
+      ],
+      "Scores": [
+        "1000",
+        "2000"
+      ]
+    }
+  ]
+}

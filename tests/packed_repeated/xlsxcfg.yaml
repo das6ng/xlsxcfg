@@ -1,0 +1,36 @@
+proto:
+  enabled: true
+  files:
+    - "packed.proto"
+  import_path:
+    - "."
+sheet:
+  comment_rows: [1]
+  meta_row: 2
+  data_row_start: 3
+  type_suffix: "Sheet"
+  list_field_name: "List"
+  repeated_scalar_separator: ";"
+  row_type_suffix: "Row"
+constant:
+  enabled: true
+  files:
+    - "packed.xlsx"
+  skip_rows: 0
+  ref_quote:
+    l: "["
+    r: "]"
+value_convert:
+  enabled: true
+  to_number:
+    "true": 1
+    "false": 0
+output:
+  dir: "."
+  json:
+    enabled: true
+    dir: "."
+    indent: "  "
+  pb_bytes:
+    enabled: true
+    dir: "."

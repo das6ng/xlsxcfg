@@ -90,6 +90,9 @@ sheet:
   # Field name for the row list inside the
   # wrapper message.
   list_field_name: "List"
+  # Optional separator for packed cells targeting repeated scalar fields.
+  # Empty string disables packed-cell parsing.
+  repeated_scalar_separator: ""
   # Suffix appended to sheet name to find the
   # per-row proto message.
   row_type_suffix: "SheetRow"
@@ -238,6 +241,17 @@ message HeroSheetRow {
 ```
 
 Cells can contain `1` or `ACTIVE` — both resolve to the same enum value.
+
+### Packed repeated scalar cells
+
+Set `sheet.repeated_scalar_separator` to opt into one-cell authoring for `repeated <scalar>` fields. The default `""` disables this behavior, preserving the existing per-index layout (`Ids#1`, `Ids#2`, ...).
+
+```yaml
+sheet:
+  repeated_scalar_separator: ";"
+```
+
+With proto `repeated int32 Ids = 3;`, a meta cell named `Ids` and data cell `1;2;3` produces the same slice shape as `Ids#1=1`, `Ids#2=2`, `Ids#3=3`. The packed layout coexists with per-index columns in the same row. It applies only to repeated scalar fields; `repeated <message>` fields still use the per-index nested layout such as `Items#1.Name`.
 
 ### Transposed sheets
 

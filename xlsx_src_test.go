@@ -30,6 +30,8 @@ func TestIterXlsxFilesStreaming(t *testing.T) {
 			TypeSuffix                   string               `yaml:"type_suffix"`
 			ListFieldName                string               `yaml:"list_field_name"`
 			ListFieldNameCaseInsensitive bool                 `yaml:"list_field_name_case_insensitive"`
+			CellTrimSpace                bool                 `yaml:"cell_trim_space"`
+			RepeatedScalarSeparator      string               `yaml:"repeated_scalar_separator"`
 			RowTypeSuffix                string               `yaml:"row_type_suffix"`
 			Transpose                    TransposeSheetConfig `yaml:"transpose"`
 			TransposeMark                string               `yaml:"transpose_mark"`
@@ -240,6 +242,8 @@ func makeTestConfig(protoFile string) *ConfigFile {
 			TypeSuffix                   string               `yaml:"type_suffix"`
 			ListFieldName                string               `yaml:"list_field_name"`
 			ListFieldNameCaseInsensitive bool                 `yaml:"list_field_name_case_insensitive"`
+			CellTrimSpace                bool                 `yaml:"cell_trim_space"`
+			RepeatedScalarSeparator      string               `yaml:"repeated_scalar_separator"`
 			RowTypeSuffix                string               `yaml:"row_type_suffix"`
 			Transpose                    TransposeSheetConfig `yaml:"transpose"`
 			TransposeMark                string               `yaml:"transpose_mark"`
@@ -320,6 +324,22 @@ func TestTransposeConfigValidation(t *testing.T) {
 			},
 			wantErr: "sheet.transpose.data_col_count",
 		},
+		{
+			name: "non-positive skip row",
+			mutate: func(cfg *ConfigFile) {
+				cfg.Sheet.Transpose.Mark = "~"
+				cfg.Sheet.Transpose.SkipRows = []int{0}
+			},
+			wantErr: "sheet.transpose.skip_rows",
+		},
+		{
+			name: "negative skip row",
+			mutate: func(cfg *ConfigFile) {
+				cfg.Sheet.Transpose.Mark = "~"
+				cfg.Sheet.Transpose.SkipRows = []int{-1}
+			},
+			wantErr: "sheet.transpose.skip_rows",
+		},
 	}
 
 	for _, tt := range tests {
@@ -388,34 +408,172 @@ func TestIterXlsxFilesTransposedUnboundedDataColumns(t *testing.T) {
 	assert.Equal(t, "300", count2)
 }
 
+func TestIterXlsxFilesTransposedSkipRows(t *testing.T) {
+	xlsxPath := writeTransposedSkipRowsTestWorkbook(t)
+	cfg := DefaultConfig()
+	cfg.Sheet.Transpose.Mark = "^"
+	cfg.Sheet.Transpose.CommentCols = []int{1}
+	cfg.Sheet.Transpose.MetaCol = 2
+	cfg.Sheet.Transpose.DataColStart = 3
+	cfg.Sheet.Transpose.SkipRows = []int{1, 2, 2}
+	require.NoError(t, cfg.Validate())
+	assert.Equal(t, map[int]bool{1: true, 2: true}, cfg.EffectiveTransposeSkipRows())
+
+	rowsBySheet, err := LoadXlsxFiles(context.Background(), NewConfig(cfg, nil), xlsxPath)
+	require.NoError(t, err)
+	rows := rowsBySheet["^Flat"]
+	require.Len(t, rows, 2)
+
+	row0 := rows[0].(*OrderedMap)
+	id0, _ := row0.Get("ID")
+	name0, _ := row0.Get("Name")
+	count0, _ := row0.Get("Count")
+	assert.Equal(t, "1", id0)
+	assert.Equal(t, "Alice", name0)
+	assert.Equal(t, "100", count0)
+
+	row1 := rows[1].(*OrderedMap)
+	id1, _ := row1.Get("ID")
+	name1, _ := row1.Get("Name")
+	count1, _ := row1.Get("Count")
+	assert.Equal(t, "2", id1)
+	assert.Equal(t, "Bob", name1)
+	assert.Equal(t, "200", count1)
+}
+
+func TestIterXlsxFilesNormalSheetsIgnoreTransposeSkipRows(t *testing.T) {
+	xlsxPath := writeNormalSkipRowsTestWorkbook(t)
+	cfg := DefaultConfig()
+	cfg.Sheet.Transpose.SkipRows = []int{1, 2}
+	require.NoError(t, cfg.Validate())
+
+	rowsBySheet, err := LoadXlsxFiles(context.Background(), NewConfig(cfg, nil), xlsxPath)
+	require.NoError(t, err)
+	rows := rowsBySheet["Flat"]
+	require.Len(t, rows, 2)
+
+	row0 := rows[0].(*OrderedMap)
+	id0, _ := row0.Get("ID")
+	name0, _ := row0.Get("Name")
+	count0, _ := row0.Get("Count")
+	assert.Equal(t, "1", id0)
+	assert.Equal(t, "Alice", name0)
+	assert.Equal(t, "100", count0)
+
+	row1 := rows[1].(*OrderedMap)
+	id1, _ := row1.Get("ID")
+	name1, _ := row1.Get("Name")
+	count1, _ := row1.Get("Count")
+	assert.Equal(t, "2", id1)
+	assert.Equal(t, "Bob", name1)
+	assert.Equal(t, "200", count1)
+}
+
+func TestIterXlsxFilesTransposedMetaVisualLineBreaks(t *testing.T) {
+	xlsxPath := writeTransposedMetaVisualLineBreaksWorkbook(t)
+	cfg := DefaultConfig()
+	cfg.Sheet.Transpose.Mark = "^"
+	cfg.Sheet.Transpose.CommentCols = []int{2}
+	cfg.Sheet.Transpose.MetaCol = 3
+	cfg.Sheet.Transpose.DataColStart = 4
+	require.NoError(t, cfg.Validate())
+
+	rowsBySheet, err := LoadXlsxFiles(context.Background(), NewConfig(cfg, nil), xlsxPath)
+	require.NoError(t, err)
+	rows := rowsBySheet["^MetaBreak"]
+	require.Len(t, rows, 1)
+
+	row := rows[0].(*OrderedMap)
+	a, _ := row.Get("A")
+	aMap := a.(*OrderedMap)
+	b, _ := aMap.Get("B")
+	bMap := b.(*OrderedMap)
+	c, _ := bMap.Get("C")
+	assert.Equal(t, "X", c)
+}
+
 func writeTransposedTestWorkbook(t *testing.T) string {
 	t.Helper()
 
-	f := excelize.NewFile()
-	defer f.Close()
-	const sheet = "^Flat"
-	_, err := f.NewSheet(sheet)
-	require.NoError(t, err)
-	require.NoError(t, f.DeleteSheet("Sheet1"))
-
-	rows := [][]any{
+	return writeWorkbookCols(t, "^Flat", "transpose.xlsx", [][]any{
 		{"ignored normal row setting", "", "", ""},
 		{"comment", "do not parse", "", ""},
 		{"ID", "Name", "Count", ""},
 		{"1", "Alice", "100", ""},
 		{"2", "Bob", "200", ""},
 		{"3", "Carol", "300", ""},
-	}
-	for colIdx, col := range rows {
-		colName, err := excelize.ColumnNumberToName(colIdx + 1)
-		require.NoError(t, err)
-		for rowIdx, val := range col {
-			cell := colName + string(rune('1'+rowIdx))
+	})
+}
+
+func writeTransposedMetaVisualLineBreaksWorkbook(t *testing.T) string {
+	t.Helper()
+
+	return writeWorkbookCols(t, "^MetaBreak", "transpose-meta-breaks.xlsx", [][]any{
+		{"ignored normal row setting", "", "", ""},
+		{"comment", "do not parse", "", ""},
+		{"A.B.\nC", "", "", ""},
+		{"X", "", "", ""},
+	})
+}
+
+func writeTransposedSkipRowsTestWorkbook(t *testing.T) string {
+	t.Helper()
+
+	return writeWorkbookCols(t, "^Flat", "transpose-skip-rows.xlsx", [][]any{
+		{"annotation row 1", "annotation row 2", "comment", "do not parse", ""},
+		{"annotation row 1", "annotation row 2", "ID", "Name", "Count"},
+		{"annotation row 1", "annotation row 2", "1", "Alice", "100"},
+		{"annotation row 1", "annotation row 2", "2", "Bob", "200"},
+	})
+}
+
+func writeNormalSkipRowsTestWorkbook(t *testing.T) string {
+	t.Helper()
+
+	return writeWorkbookRows(t, "Flat", "normal-skip-rows.xlsx", [][]any{
+		{"comment", "do not parse", "", ""},
+		{"ID", "Name", "Count", ""},
+		{"1", "Alice", "100", ""},
+		{"2", "Bob", "200", ""},
+	})
+}
+
+func writeWorkbookRows(t *testing.T, sheet string, filename string, rows [][]any) string {
+	t.Helper()
+
+	return writeWorkbookGrid(t, sheet, filename, rows, false)
+}
+
+func writeWorkbookCols(t *testing.T, sheet string, filename string, cols [][]any) string {
+	t.Helper()
+
+	return writeWorkbookGrid(t, sheet, filename, cols, true)
+}
+
+func writeWorkbookGrid(t *testing.T, sheet string, filename string, grid [][]any, transpose bool) string {
+	t.Helper()
+
+	f := excelize.NewFile()
+	defer f.Close()
+	_, err := f.NewSheet(sheet)
+	require.NoError(t, err)
+	require.NoError(t, f.DeleteSheet("Sheet1"))
+
+	for majorIdx, values := range grid {
+		for minorIdx, val := range values {
+			colNum := minorIdx + 1
+			rowNum := majorIdx + 1
+			if transpose {
+				colNum = majorIdx + 1
+				rowNum = minorIdx + 1
+			}
+			cell, err := excelize.CoordinatesToCellName(colNum, rowNum)
+			require.NoError(t, err)
 			require.NoError(t, f.SetCellValue(sheet, cell, val))
 		}
 	}
 
-	path := filepath.Join(t.TempDir(), "transpose.xlsx")
+	path := filepath.Join(t.TempDir(), filename)
 	require.NoError(t, f.SaveAs(path))
 	return path
 }

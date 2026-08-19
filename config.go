@@ -42,6 +42,7 @@ type TransposeSheetConfig struct {
 	MetaCol      int    `yaml:"meta_col"`       // 1-based metadata column; falls back to Sheet.MetaRow when zero
 	DataColStart int    `yaml:"data_col_start"` // 1-based data start column; falls back to Sheet.DataRowStart when zero
 	DataColCount int    `yaml:"data_col_count"` // 0 means unbounded; positive limits data columns; negative is invalid
+	SkipRows     []int  `yaml:"skip_rows"`      // 1-based Excel row indices to ignore in transposed columns
 }
 
 // ConfigFile represents the YAML configuration that controls how xlsx sheets map to
@@ -62,6 +63,8 @@ type ConfigFile struct {
 		TypeSuffix                   string               `yaml:"type_suffix"`                      // e.g. "Sheet" → "Hero" maps to "HeroSheet"
 		ListFieldName                string               `yaml:"list_field_name"`                  // e.g. "rows" in `repeated HeroSheetRow rows = 1;`
 		ListFieldNameCaseInsensitive bool                 `yaml:"list_field_name_case_insensitive"` // opt-in EqualFold fallback after exact list_field_name lookup
+		CellTrimSpace                bool                 `yaml:"cell_trim_space"`                  // opt-in: strip leading/trailing Unicode whitespace from every cell at the read boundary
+		RepeatedScalarSeparator      string               `yaml:"repeated_scalar_separator"`        // opt-in; "" disables packed-cell parsing for repeated scalar fields without #N
 		RowTypeSuffix                string               `yaml:"row_type_suffix"`                  // e.g. "SheetRow" → "Hero" maps to "HeroSheetRow"
 		Transpose                    TransposeSheetConfig `yaml:"transpose"`                        // column-per-record parsing config
 		TransposeMark                string               `yaml:"transpose_mark"`                   // legacy prefix/suffix marking transposed sheets (e.g. "~")
@@ -207,6 +210,11 @@ func (c *ConfigFile) EffectiveTransposeMark() string {
 	return c.Sheet.TransposeMark
 }
 
+// EffectiveRepeatedScalarSeparator returns the configured packed-cell separator.
+func (c *ConfigFile) EffectiveRepeatedScalarSeparator() string {
+	return c.Sheet.RepeatedScalarSeparator
+}
+
 // EffectiveTransposeCommentCols returns comment columns for transposed sheets.
 // A nil sheet.transpose.comment_cols falls back to sheet.comment_rows; an empty
 // configured list means no comment columns.
@@ -237,6 +245,16 @@ func (c *ConfigFile) EffectiveTransposeDataColStart() int {
 // Zero means unbounded.
 func (c *ConfigFile) EffectiveTransposeDataColCount() int {
 	return c.Sheet.Transpose.DataColCount
+}
+
+// EffectiveTransposeSkipRows returns configured transposed skip rows as a set of
+// 1-based Excel row numbers. Duplicate entries collapse harmlessly.
+func (c *ConfigFile) EffectiveTransposeSkipRows() map[int]bool {
+	skipRows := make(map[int]bool, len(c.Sheet.Transpose.SkipRows))
+	for _, row := range c.Sheet.Transpose.SkipRows {
+		skipRows[row] = true
+	}
+	return skipRows
 }
 
 // IsTransposed reports whether sheetName should be parsed column-per-record
@@ -325,6 +343,11 @@ func (c *ConfigFile) Validate() error {
 	}
 	if c.EffectiveTransposeDataColCount() < 0 {
 		return fmt.Errorf("sheet.transpose.data_col_count (%d) must be non-negative", c.EffectiveTransposeDataColCount())
+	}
+	for _, row := range c.Sheet.Transpose.SkipRows {
+		if row <= 0 {
+			return fmt.Errorf("sheet.transpose.skip_rows contains non-positive row (%d)", row)
+		}
 	}
 	if c.EffectiveTransposeMark() != "" {
 		metaCol := c.EffectiveTransposeMetaCol()

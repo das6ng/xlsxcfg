@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -55,6 +56,18 @@ func newRowParser(typeName string, param *Config) *rowParser {
 	}
 }
 
+// normalizeMetaPath removes only visual line-break characters from meta/header
+// field paths before token parsing.
+func normalizeMetaPath(meta string) string {
+	buf := make([]rune, 0, len(meta))
+	for _, r := range meta {
+		if r != '\r' && r != '\n' {
+			buf = append(buf, r)
+		}
+	}
+	return string(buf)
+}
+
 // Meta processes the header row to build column-to-field mappings. Header cells
 // use dot-separated paths (e.g., "Phone.Region") for nested structs and "#N"
 // tokens for 1-based list indices. Must be called before Parse().
@@ -70,19 +83,30 @@ func (p *rowParser) Meta(ctx context.Context, row []string) {
 			p.set = append(p.set, func(_ string) {})
 			continue
 		}
+		meta = normalizeMetaPath(meta)
+		if meta == "" {
+			p.set = append(p.set, func(_ string) {})
+			continue
+		}
 		tr := newTokenReader(meta)
 		for tr.Next() {
 			ident := tr.Ident()
 			prevIdent := tr.FullPrev()
 			fullIdent := tr.FullIdent()
 			typePath := tr.TypePath()
-			// Dispatch: list index → metaList, intermediate struct → metaStruct, leaf → metaField.
+			// Dispatch: list index → metaList, intermediate struct → metaStruct, leaf → metaField/metaPackedScalar.
 			if ai := tr.ListIndex(); ai >= 0 {
 				p.metaList(ident, prevIdent, fullIdent, typePath, ai-1, !tr.HasNext())
 			} else if tr.HasNext() {
 				p.metaStruct(ident, prevIdent, fullIdent, typePath)
 			} else {
-				p.metaField(ident, prevIdent, fullIdent, typePath)
+				fd := p.getFieldDesc(typePath)
+				sep := p.param.EffectiveRepeatedScalarSeparator()
+				if fd != nil && fd.IsList() && fd.Kind() != protoreflect.MessageKind && sep != "" {
+					p.metaPackedScalar(ident, prevIdent, fullIdent, typePath)
+				} else {
+					p.metaField(ident, prevIdent, fullIdent, typePath)
+				}
 			}
 		}
 	}
@@ -288,6 +312,42 @@ func (p *rowParser) metaField(ident, prevIdent, fullIdent, typePath string) {
 			return
 		}
 		p.ensureParent(prevIdent).Set(ident, p.convertVal(typePath, fullIdent, v))
+	})
+}
+
+func splitPackedCell(v, sep string) []string {
+	parts := strings.Split(v, sep)
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// metaPackedScalar handles a terminal repeated scalar field authored as one packed cell.
+func (p *rowParser) metaPackedScalar(ident, prevIdent, fullIdent, typePath string) {
+	p.set = append(p.set, func(v string) {
+		if v == "" {
+			return
+		}
+		sep := p.param.EffectiveRepeatedScalarSeparator()
+		elems := splitPackedCell(v, sep)
+		if len(elems) == 0 {
+			return
+		}
+		slice := make([]any, 0, len(elems))
+		for _, elem := range elems {
+			slice = append(slice, p.convertVal(typePath, fullIdent, elem))
+		}
+		if len(slice) > 0 {
+			p.ensureParent(prevIdent).Set(ident, slice)
+		}
 	})
 }
 

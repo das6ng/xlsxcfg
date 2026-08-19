@@ -24,6 +24,13 @@ sheet:
   # opt-in fallback to match list_field_name ignoring case
   # after exact lookup fails.
   list_field_name_case_insensitive: false
+  # opt-in: strip leading/trailing Unicode whitespace from every
+  # cell (header + data, row-mode + transpose) before header
+  # tokenization, constant resolution, value_convert, or parsing.
+  cell_trim_space: false
+  # opt-in packed-cell parsing for repeated scalar fields without #N.
+  # empty string disables it; set e.g. ";" to parse cells like "1;2;3".
+  repeated_scalar_separator: ""
   # sheet name should add this suffix
   # to find the data row proto message.
   row_type_suffix: "SheetRow"

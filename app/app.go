@@ -44,15 +44,30 @@ func Run(ctx context.Context, cfg *xlsxcfg.ConfigFile, files []string) error {
 		if err != nil {
 			return fmt.Errorf("parse xlsx files: %w", err)
 		}
-		rows, err := CollectRows(sr.Name, sr.Rows)
-		if err != nil {
-			return fmt.Errorf("sheet[%s]: %w", sr.Name, err)
-		}
-		if err := writeSheet(cfg, tp, sr.Name, rows); err != nil {
+		if err := runSheetSafely(sr.Name, func() error {
+			rows, err := CollectRows(sr.Name, sr.Rows)
+			if err != nil {
+				return fmt.Errorf("sheet[%s]: %w", sr.Name, err)
+			}
+			return writeSheet(cfg, tp, sr.Name, rows)
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func runSheetSafely(sheet string, fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("sheet skipped due to panic",
+				slog.String("sheet", sheet),
+				slog.Any("panic", r),
+			)
+			err = nil
+		}
+	}()
+	return fn()
 }
 
 // CollectRows drains the row iterator into a slice.

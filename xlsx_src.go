@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"strings"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -110,6 +111,7 @@ func makeRowIter(ctx context.Context, param *Config, rows *excelize.Rows, typeNa
 				yield(nil, err)
 				return
 			}
+			trimCellsInPlace(cells, param.Sheet.CellTrimSpace)
 			n := rowNum
 			rowNum++
 
@@ -139,6 +141,7 @@ func makeColIter(ctx context.Context, param *Config, cols *excelize.Cols, typeNa
 	rp := newRowParser(typeName, param)
 	colNum := 0
 	hasMeta := false
+	skipRows := param.ConfigFile.EffectiveTransposeSkipRows()
 
 	return func(yield func(*OrderedMap, error) bool) {
 		for cols.Next() {
@@ -147,6 +150,8 @@ func makeColIter(ctx context.Context, param *Config, cols *excelize.Cols, typeNa
 				yield(nil, err)
 				return
 			}
+			trimCellsInPlace(cells, param.Sheet.CellTrimSpace)
+			cells = filterTransposeSkippedRows(cells, skipRows)
 			n := colNum
 			colNum++
 
@@ -167,6 +172,34 @@ func makeColIter(ctx context.Context, param *Config, cols *excelize.Cols, typeNa
 				}
 			}
 		}
+	}
+}
+
+func filterTransposeSkippedRows(cells []string, skipRows map[int]bool) []string {
+	if len(skipRows) == 0 {
+		return cells
+	}
+	filtered := cells[:0]
+	for i, cell := range cells {
+		if !skipRows[i+1] {
+			filtered = append(filtered, cell)
+		}
+	}
+	return filtered
+}
+
+// trimCellsInPlace strips leading and trailing Unicode whitespace from every cell
+// string when sheet.cell_trim_space is enabled. The slice is mutated in place
+// because excelize allocates a fresh []string per Columns()/Rows() call, so the
+// trimmed slice becomes the single source of truth for header tokenization, row
+// classification, constant resolution, value_convert lookup, and type conversion.
+// When enabled is false the slice is returned untouched.
+func trimCellsInPlace(cells []string, enabled bool) {
+	if !enabled {
+		return
+	}
+	for i := range cells {
+		cells[i] = strings.TrimSpace(cells[i])
 	}
 }
 
