@@ -276,7 +276,9 @@ func (p *rowParser) metaList(ident, prevIdent, fullIdent, typePath string, idx i
 	}
 
 	p.set = append(p.set, func(v string) {
-		if v == "" {
+		// Empty string cells stay unset. Empty numeric/enum cells become 0 so
+		// indexed repeated scalars (Field#N) do not leave nil holes.
+		if v == "" && p.isStr(typePath) {
 			return
 		}
 		p.fnSet[fullIdent](p.convertVal(typePath, fullIdent, v))
@@ -308,7 +310,9 @@ func (p *rowParser) metaStruct(ident, prevIdent, fullIdent, typePath string) {
 // creates the parent struct, converts the cell value, and writes it.
 func (p *rowParser) metaField(ident, prevIdent, fullIdent, typePath string) {
 	p.set = append(p.set, func(v string) {
-		if v == "" {
+		// Empty string cells stay unset. Empty numeric/enum cells become 0
+		// (convertVal already maps "" → "0" for non-string fields).
+		if v == "" && p.isStr(typePath) {
 			return
 		}
 		p.ensureParent(prevIdent).Set(ident, p.convertVal(typePath, fullIdent, v))

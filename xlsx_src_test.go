@@ -116,9 +116,10 @@ func TestIterXlsxFilesRowValues(t *testing.T) {
 	assert.Equal(t, "Alice", name0)
 	count1, _ := rows[1].Get("Count")
 	assert.Equal(t, int64(-50), count1)
-	// Row 4: empty numeric cells are absent (not int64(0))
-	_, hasCount := rows[3].Get("Count")
-	assert.False(t, hasCount, "empty numeric field should not be set")
+	// Row 4: empty numeric cells become int64(0)
+	count3, hasCount := rows[3].Get("Count")
+	assert.True(t, hasCount, "empty numeric field should be set to 0")
+	assert.Equal(t, int64(0), count3)
 	name3, _ := rows[3].Get("Name")
 	assert.Equal(t, "Diana", name3)
 }

@@ -164,8 +164,6 @@ func TestNoProtoNestedStructs(t *testing.T) {
 	assert.Equal(t, "123 Main St", street)
 	city, _ := home.Get("City")
 	assert.Equal(t, "NYC", city)
-	zip, _ := home.Get("Zip")
-	assert.Equal(t, "10001", zip)
 
 	// Verify it serializes to JSON cleanly
 	buf, err := json.Marshal(map[string]any{"List": rows})

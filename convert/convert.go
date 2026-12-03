@@ -39,7 +39,23 @@ func MapToProto(data any, msg protoreflect.Message) error {
 }
 
 // ScalarToProtoValue converts a Go value from the xlsx parser to a protoreflect.Value.
+// A nil numeric/enum/bool value is treated as zero so sparse repeated-scalar holes
+// from empty cells do not panic during proto population.
 func ScalarToProtoValue(fd protoreflect.FieldDescriptor, val any) protoreflect.Value {
+	if val == nil {
+		switch fd.Kind() {
+		case protoreflect.StringKind:
+			return protoreflect.ValueOfString("")
+		case protoreflect.BoolKind:
+			return protoreflect.ValueOfBool(false)
+		case protoreflect.FloatKind:
+			return protoreflect.ValueOfFloat32(0)
+		case protoreflect.DoubleKind:
+			return protoreflect.ValueOfFloat64(0)
+		default:
+			val = int64(0)
+		}
+	}
 	switch fd.Kind() {
 	case protoreflect.StringKind:
 		return protoreflect.ValueOfString(val.(string))

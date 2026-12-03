@@ -99,6 +99,37 @@ func TestRowParserPackedRepeatedInt32IndexedMetaUsesPerIndex(t *testing.T) {
 	assert.Equal(t, []any{int64(7)}, requirePackedField(t, row, "Ids"))
 }
 
+func TestRowParserEmptyNumericIndexedCellBecomesZero(t *testing.T) {
+	cfg := DefaultConfig()
+
+	// Trailing empty cells are trimmed by Parse; keep a non-empty Score so the
+	// empty Ids#1 cell remains in-range and is converted to 0.
+	row, err := parsePackedScalarRow(t, cfg, []string{"Ids#1", "Ids#2", "Score"}, []string{"", "100", "7"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []any{int64(0), int64(100)}, requirePackedField(t, row, "Ids"))
+	assert.Equal(t, int64(7), requirePackedField(t, row, "Score"))
+}
+
+func TestRowParserEmptyNumericScalarCellBecomesZero(t *testing.T) {
+	cfg := DefaultConfig()
+
+	row, err := parsePackedScalarRow(t, cfg, []string{"Score", "Ids#1"}, []string{"", "3"})
+	require.NoError(t, err)
+
+	assert.Equal(t, int64(0), requirePackedField(t, row, "Score"))
+	assert.Equal(t, []any{int64(3)}, requirePackedField(t, row, "Ids"))
+}
+
+func TestRowParserEmptyStringIndexedCellStaysUnsetHole(t *testing.T) {
+	cfg := DefaultConfig()
+
+	row, err := parsePackedScalarRow(t, cfg, []string{"Tags#1", "Tags#2"}, []string{"", "go"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []any{nil, "go"}, requirePackedField(t, row, "Tags"))
+}
+
 func TestRowParserPackedRepeatedScalarTrimDropTrailingAndAllEmpty(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Sheet.RepeatedScalarSeparator = ";"
